@@ -1,0 +1,172 @@
+import type {
+  ChatResponse,
+  CustomerSample,
+  FaceFitProfile,
+  HealthInfo,
+  TraceStep,
+  VerifiedCart,
+} from "./types";
+
+const API_BASE = "";
+
+export async function fetchHealth(): Promise<HealthInfo> {
+  const res = await fetch(`${API_BASE}/api/health`);
+  if (!res.ok) throw new Error("Health check failed");
+  return res.json();
+}
+
+export async function fetchSampleCustomers(): Promise<CustomerSample[]> {
+  const res = await fetch(`${API_BASE}/api/customers`);
+  if (!res.ok) throw new Error("Failed to load customers");
+  return res.json();
+}
+
+export async function applyCustomerProfile(
+  customerId: string,
+  sessionId: string
+): Promise<{
+  customer: CustomerSample;
+  face_profile: FaceFitProfile;
+  cart: VerifiedCart;
+}> {
+  const res = await fetch(
+    `${API_BASE}/api/customers/${encodeURIComponent(customerId)}/apply?session_id=${encodeURIComponent(sessionId)}`,
+    { method: "POST" }
+  );
+  if (!res.ok) throw new Error("Failed to apply customer profile");
+  return res.json();
+}
+
+export async function analyzeFace(params: {
+  image_base64?: string;
+  geometry_metrics: Record<string, number>;
+  gender_hint?: string;
+  vision_hint?: string;
+}): Promise<FaceFitProfile> {
+  const res = await fetch(`${API_BASE}/api/face/analyze`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) throw new Error("Face analysis failed");
+  return res.json();
+}
+
+export async function syncSessionFaceProfile(
+  sessionId: string,
+  profile: FaceFitProfile | null
+): Promise<VerifiedCart> {
+  const res = await fetch(
+    `${API_BASE}/api/face/profile/${encodeURIComponent(sessionId)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(profile),
+    }
+  );
+  if (!res.ok) throw new Error("Failed to sync face profile");
+  return res.json();
+}
+
+export async function streamChatTurn(
+  params: {
+    session_id: string;
+    message: string;
+    face_profile?: FaceFitProfile | null;
+  },
+  callbacks: {
+    onStatus?: (message: string) => void;
+    onTrace?: (step: TraceStep) => void;
+  }
+): Promise<ChatResponse> {
+  const res = await fetch(`${API_BASE}/api/chat/stream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok || !res.body) {
+    throw new Error(`Chat request failed (${res.status})`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalResult: ChatResponse | null = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop() || "";
+
+    for (const chunk of parts) {
+      const line = chunk
+        .split("\n")
+        .find((l) => l.startsWith("data: "));
+      if (!line) continue;
+      const evt = JSON.parse(line.slice(6));
+      if (evt.type === "status" && callbacks.onStatus) {
+        callbacks.onStatus(evt.message);
+      } else if (evt.type === "trace" && callbacks.onTrace) {
+        callbacks.onTrace(evt.step);
+      } else if (evt.type === "result") {
+        finalResult = evt.payload as ChatResponse;
+      } else if (evt.type === "error") {
+        throw new Error(evt.message || "Agent error");
+      }
+    }
+  }
+
+  if (!finalResult) {
+    throw new Error("Stream ended without a response payload");
+  }
+  return finalResult;
+}
+
+export async function swapCartItem(
+  sessionId: string,
+  cartLineId: string,
+  newProductId: string
+): Promise<VerifiedCart> {
+  const res = await fetch(`${API_BASE}/api/cart/swap`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      session_id: sessionId,
+      cart_line_id: cartLineId,
+      new_product_id: newProductId,
+    }),
+  });
+  if (!res.ok) throw new Error("Failed to swap item");
+  return res.json();
+}
+
+export async function removeCartItem(
+  sessionId: string,
+  cartLineId: string
+): Promise<VerifiedCart> {
+  const res = await fetch(`${API_BASE}/api/cart/remove`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      session_id: sessionId,
+      cart_line_id: cartLineId,
+    }),
+  });
+  if (!res.ok) throw new Error("Failed to remove item");
+  return res.json();
+}
+
+export async function clearCart(sessionId: string): Promise<VerifiedCart> {
+  const res = await fetch(
+    `${API_BASE}/api/cart/clear/${encodeURIComponent(sessionId)}`,
+    { method: "POST" }
+  );
+  if (!res.ok) throw new Error("Failed to clear cart");
+  return res.json();
+}
+
+export function getProxiedImageUrl(imageUrl: string): string {
+  return `${API_BASE}/api/image-proxy?url=${encodeURIComponent(imageUrl)}`;
+}

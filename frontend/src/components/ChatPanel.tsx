@@ -1,0 +1,487 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  Camera,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  MessageSquareText,
+  Mic,
+  Play,
+  Plus,
+  Send,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
+import type { ChatMessage, FaceFitProfile, TraceStep } from "../types";
+
+interface ChatPanelProps {
+  messages: ChatMessage[];
+  isLoading: boolean;
+  liveStatus: string;
+  liveTrace: TraceStep[];
+  faceProfile: FaceFitProfile | null;
+  onSend: (text: string, viaVoice?: boolean) => void;
+  onOpenFaceScan: () => void;
+  onOpenVoice: () => void;
+}
+
+const TOPICS = ["All", "Coding & Blu", "Driving Sun", "High Power", "Face-Fit"] as const;
+
+const DISCOVER_CARDS = [
+  {
+    topic: "Coding & Blu",
+    title: "2-Pair Coding + Driving Bundle",
+    subtitle: "Black half-rim Blu glasses + polarized driving sunglasses under ₹5,000",
+    prompt:
+      "I need lightweight black half-rim eyeglasses with blue-cut lenses for 10 hours of coding, plus polarized driving sunglasses — total cart under ₹5,000.",
+  },
+  {
+    topic: "High Power",
+    title: "High Power (-5.25D) Safe Fit",
+    subtitle: "Sturdy lightweight frame + 1.67 high-index thin lenses under ₹3,500",
+    prompt:
+      "My power is -5.25 in both eyes. Build a verified cart with a sturdy lightweight frame under ₹3,500 including high-index lenses.",
+  },
+  {
+    topic: "Face-Fit",
+    title: "Match My Face Shape & Tone",
+    subtitle: "Cohort-verified everyday eyeglasses tailored to my face structure",
+    prompt:
+      "Pick the best everyday eyeglasses that match my face shape and skin tone, lightweight and under ₹2,500 with blue-cut lenses.",
+  },
+  {
+    topic: "Driving Sun",
+    title: "Impossible Budget Trade-Off",
+    subtitle: "See near-miss auto-detection when asking for titanium rimless under ₹1,200",
+    prompt: "Find titanium rimless eyeglasses with blue-cut lenses under ₹1,200.",
+  },
+];
+
+function renderFormattedText(text: string) {
+  const lines = text.split("\n");
+  return (
+    <div className="space-y-1.5 text-[13.5px] leading-relaxed text-[#2a273b]">
+      {lines.map((line, i) => {
+        if (!line.trim()) return <div key={i} className="h-1" />;
+        const formatted = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((seg, j) => {
+          if (seg.startsWith("**") && seg.endsWith("**")) {
+            return (
+              <strong key={j} className="font-bold text-[#191726]">
+                {seg.slice(2, -2)}
+              </strong>
+            );
+          }
+          if (seg.startsWith("`") && seg.endsWith("`")) {
+            return (
+              <code
+                key={j}
+                className="rounded-md bg-[#f2eeff] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#6d52df]"
+              >
+                {seg.slice(1, -1)}
+              </code>
+            );
+          }
+          return <span key={j}>{seg}</span>;
+        });
+
+        if (line.trim().startsWith("- ") || line.trim().startsWith("• ")) {
+          return (
+            <div key={i} className="flex gap-2 pl-1">
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#8b72ee]" />
+              <div>{formatted}</div>
+            </div>
+          );
+        }
+        return <p key={i}>{formatted}</p>;
+      })}
+    </div>
+  );
+}
+
+function VoiceWaveformPill({ durationSec }: { durationSec: number }) {
+  const bars = [4, 10, 16, 8, 18, 12, 20, 9, 15, 22, 14, 10, 18, 7, 13, 19, 11, 6, 14, 9, 5];
+  return (
+    <div className="mt-1.5 flex items-center gap-3 rounded-full bg-[#191726] px-4 py-2.5 text-white shadow-md">
+      <div className="flex items-center gap-[3px]">
+        {bars.map((h, i) => (
+          <span
+            key={i}
+            className="w-[2.5px] rounded-full bg-white/85"
+            style={{ height: `${h}px` }}
+          />
+        ))}
+      </div>
+      <span className="font-mono text-[11px] text-white/70">
+        00:{String(Math.max(3, durationSec)).padStart(2, "0")}
+      </span>
+      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/15">
+        <Play className="h-3 w-3 fill-white text-white" />
+      </span>
+    </div>
+  );
+}
+
+function TraceDrawer({
+  trace,
+  latencyMs,
+  groundingVerified,
+}: {
+  trace: TraceStep[];
+  latencyMs?: number;
+  groundingVerified?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  if (!trace.length) return null;
+
+  return (
+    <div className="mt-3 rounded-2xl border border-[#ece7ff] bg-[#f8f6ff]/90">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center justify-between px-3 py-2 text-[11px] font-semibold text-[#5a4b8c] hover:text-[#191726]"
+      >
+        <span className="flex flex-wrap items-center gap-1.5">
+          <Activity className="h-3.5 w-3.5 text-[#7c62e8]" />
+          <span>Agent Trace ({trace.length})</span>
+          {latencyMs !== undefined && (
+            <span className="rounded-full bg-white px-2 py-0.5 text-[10px] text-slate-500">
+              {(latencyMs / 1000).toFixed(1)}s
+            </span>
+          )}
+          {groundingVerified && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+              <ShieldCheck className="h-3 w-3" />
+              0 Hallucinated SKUs
+            </span>
+          )}
+        </span>
+        {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+      </button>
+
+      {open && (
+        <div className="space-y-1.5 border-t border-[#ece7ff] px-3 py-2.5">
+          {trace.map((step, idx) => (
+            <div
+              key={idx}
+              className="flex items-start gap-2 rounded-xl bg-white px-2.5 py-2 text-[11px] shadow-2xs"
+            >
+              {step.status === "ok" ? (
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
+              ) : (
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#191726]">{step.title}</span>
+                  {step.duration_ms > 0 && (
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {step.duration_ms}ms
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 break-words text-[11px] text-slate-500">{step.detail}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ChatPanel({
+  messages,
+  isLoading,
+  liveStatus,
+  liveTrace,
+  faceProfile,
+  onSend,
+  onOpenFaceScan,
+  onOpenVoice,
+}: ChatPanelProps) {
+  const [input, setInput] = useState("");
+  const [activeTopic, setActiveTopic] = useState<(typeof TOPICS)[number]>("All");
+  const endRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, isLoading, liveTrace]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = input.trim();
+    if (!trimmed || isLoading) return;
+    setInput("");
+    onSend(trimmed, false);
+  };
+
+  const filteredCards =
+    activeTopic === "All"
+      ? DISCOVER_CARDS
+      : DISCOVER_CARDS.filter((c) => c.topic === activeTopic);
+
+  return (
+    <section className="glass-card flex h-[calc(100vh-84px)] flex-col overflow-hidden rounded-[30px]">
+      <div className="flex items-center justify-between border-b border-white/70 px-5 py-3.5">
+        <div className="flex items-center gap-2.5">
+          <div className="violet-pill flex h-8 w-8 items-center justify-center rounded-full text-white">
+            <Sparkles className="h-4 w-4" />
+          </div>
+          <div>
+            <h2 className="text-sm font-bold text-[#191726]">Smart Eyewear Chat</h2>
+            <p className="text-[11px] text-slate-500">
+              One request → Hybrid Search → Verified Cart
+            </p>
+          </div>
+        </div>
+        {faceProfile && (
+          <span className="rounded-full bg-[#efeaff] px-2.5 py-1 text-[11px] font-semibold text-[#6d52df]">
+            {faceProfile.face_shape} Fit Active
+          </span>
+        )}
+      </div>
+
+      <div className="scrollbar-thin flex-1 space-y-4 overflow-y-auto px-5 py-4">
+        {messages.length === 0 && (
+          <div className="space-y-5">
+            <div>
+              <p className="text-xs font-medium text-slate-500">Welcome back</p>
+              <h3 className="mt-0.5 text-2xl font-extrabold leading-tight tracking-tight text-[#191726]">
+                Good Morning, How can I help you find frames?
+              </h3>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="glass-tile flex flex-col justify-between rounded-[24px] p-4">
+                <div>
+                  <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#f1ecff] text-[#7c62e8]">
+                    <MessageSquareText className="h-5 w-5" />
+                  </div>
+                  <h4 className="mt-3 text-sm font-bold text-[#191726]">
+                    Talk to AI Eyewear Stylist
+                  </h4>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                    Describe budget, power, screen time, or style in one line.
+                  </p>
+                </div>
+                <button
+                  onClick={() => inputRef.current?.focus()}
+                  className="violet-pill mt-4 w-full rounded-full py-2.5 text-xs font-bold text-white transition active:scale-[0.98]"
+                >
+                  Start Shopping
+                </button>
+              </div>
+
+              <div className="grid grid-rows-2 gap-3">
+                <button
+                  onClick={onOpenVoice}
+                  className="glass-tile group flex flex-col justify-between rounded-[24px] p-4 text-left transition hover:-translate-y-0.5"
+                >
+                  <div className="flex items-center gap-2">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-[#f1ecff] text-[#7c62e8]">
+                      <Mic className="h-4 w-4" />
+                    </div>
+                    <span className="text-sm font-bold text-[#191726]">Voice</span>
+                  </div>
+                  <div className="mt-2 flex items-end justify-between gap-2">
+                    <span className="text-[11px] leading-snug text-slate-500">
+                      Voice-to-cart shopping orb
+                    </span>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-[#7c62e8]" />
+                  </div>
+                </button>
+
+                <button
+                  onClick={onOpenFaceScan}
+                  className="glass-tile group flex flex-col justify-between rounded-[24px] p-4 text-left transition hover:-translate-y-0.5"
+                >
+                  <div className="flex items-center gap-2">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-[#f1ecff] text-[#7c62e8]">
+                      <Camera className="h-4 w-4" />
+                    </div>
+                    <span className="text-sm font-bold text-[#191726]">Selfie Fit</span>
+                  </div>
+                  <div className="mt-2 flex items-end justify-between gap-2">
+                    <span className="text-[11px] leading-snug text-slate-500">
+                      Face structure + 2D Try-On
+                    </span>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-[#7c62e8]" />
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-2.5 flex items-center justify-between">
+                <h4 className="text-sm font-bold text-[#191726]">Topics</h4>
+                <span className="text-[11px] font-medium text-slate-400">
+                  1-Click Verified Flows
+                </span>
+              </div>
+              <div className="scrollbar-thin flex gap-2 overflow-x-auto pb-1">
+                {TOPICS.map((topic) => {
+                  const active = activeTopic === topic;
+                  return (
+                    <button
+                      key={topic}
+                      onClick={() => setActiveTopic(topic)}
+                      className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                        active
+                          ? "violet-pill text-white"
+                          : "bg-white/85 text-slate-600 hover:bg-white"
+                      }`}
+                    >
+                      {topic}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {filteredCards.map((card) => (
+                  <div
+                    key={card.title}
+                    className="glass-tile flex flex-col justify-between rounded-[22px] p-4"
+                  >
+                    <div>
+                      <h5 className="text-[13px] font-bold text-[#191726]">{card.title}</h5>
+                      <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                        {card.subtitle}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => onSend(card.prompt, false)}
+                      disabled={isLoading}
+                      className="mt-3 w-full rounded-full bg-[#f1eef9] py-2 text-xs font-semibold text-[#3f375c] transition hover:bg-[#e7e0ff] hover:text-[#6d52df]"
+                    >
+                      Discover
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {messages.map((m) => (
+          <div
+            key={m.id}
+            className={`flex items-start gap-2.5 ${
+              m.role === "user" ? "justify-end" : "justify-start"
+            }`}
+          >
+            {m.role === "assistant" && (
+              <div className="violet-pill mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white">
+                <Sparkles className="h-4 w-4" />
+              </div>
+            )}
+
+            <div className={`max-w-[86%] ${m.role === "user" ? "flex flex-col items-end" : ""}`}>
+              <div className="rounded-[24px] bg-white/95 px-4 py-3 text-[#191726] shadow-sm ring-1 ring-white">
+                {m.role === "user" ? (
+                  <p className="text-[13.5px] font-medium leading-relaxed">{m.content}</p>
+                ) : (
+                  <>
+                    {renderFormattedText(m.content)}
+                    {m.tradeoffs && m.tradeoffs.length > 0 && (
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {m.tradeoffs.map((t, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => onSend(t, false)}
+                            disabled={isLoading}
+                            className="rounded-full bg-[#fff4e6] px-3 py-1 text-[11px] font-semibold text-amber-900 ring-1 ring-amber-200 transition hover:bg-amber-100"
+                          >
+                            ↳ {t}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <TraceDrawer
+                      trace={m.trace || []}
+                      latencyMs={m.latencyMs}
+                      groundingVerified={m.groundingVerified}
+                    />
+                  </>
+                )}
+              </div>
+
+              {m.role === "user" && m.viaVoice && (
+                <VoiceWaveformPill durationSec={Math.min(18, Math.round(m.content.length / 10))} />
+              )}
+            </div>
+          </div>
+        ))}
+
+        {isLoading && (
+          <div className="flex items-start gap-2.5">
+            <div className="violet-pill flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white">
+              <Sparkles className="h-4 w-4 animate-pulse" />
+            </div>
+            <div className="w-full max-w-[85%] rounded-[24px] bg-white/90 p-4 shadow-sm">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#6d52df]">
+                <span className="inline-block h-2 w-2 animate-ping rounded-full bg-[#7c62e8]" />
+                {liveStatus || "Planning catalog search & verifying cart..."}
+              </div>
+              {liveTrace.length > 0 && (
+                <div className="mt-2 space-y-1">
+                  {liveTrace.map((s, i) => (
+                    <div key={i} className="text-[11px] text-slate-600">
+                      • <span className="font-semibold">{s.title}:</span> {s.detail}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+        <div ref={endRef} />
+      </div>
+
+      <form onSubmit={handleSubmit} className="p-3.5 pt-2">
+        <div className="flex items-center gap-2">
+          <div className="flex flex-1 items-center gap-2 rounded-full bg-white px-3 py-2 shadow-md ring-1 ring-white">
+            <button
+              type="button"
+              onClick={onOpenFaceScan}
+              title="Scan Selfie for Face Fit"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#f4f1fc] text-[#5e4d94] transition hover:bg-[#e9e2ff]"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+            <input
+              ref={inputRef}
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="Type a message or eyewear request..."
+              disabled={isLoading}
+              className="flex-1 bg-transparent text-sm text-[#191726] placeholder:text-slate-400 focus:outline-none"
+            />
+            {input.trim() && (
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="violet-pill flex h-8 items-center gap-1 rounded-full px-3.5 text-xs font-bold text-white"
+              >
+                <Send className="h-3.5 w-3.5" />
+                Send
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onOpenVoice}
+            title="Voice Shopping"
+            className="violet-pill flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-white transition active:scale-95"
+          >
+            <Mic className="h-5 w-5" />
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
