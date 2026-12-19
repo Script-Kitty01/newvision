@@ -1,7 +1,7 @@
 # VisionCart — Agentic Eyewear Shopping Assistant (Track 04)
 
-> **Demo Video (Loom):** https://www.loom.com/share/616d107a30754a77ada23a8be0b53ab6  
-> **Live App (AWS CloudFront):** https://d1to71w87z5ozu.cloudfront.net/
+> ### 🚀 Live Deployment: [https://d1to71w87z5ozu.cloudfront.net/](https://d1to71w87z5ozu.cloudfront.net/)
+> **🎬 Demo Video (Loom):** [https://www.loom.com/share/616d107a30754a77ada23a8be0b53ab6](https://www.loom.com/share/616d107a30754a77ada23a8be0b53ab6)
 
 A Rufus-style eyewear shopping agent deployed live on **AWS** (EC2 / CloudFront + Private S3) using **Amazon Bedrock** (`Amazon Nova Lite` + `Claude Sonnet 4.6` deliberate routing, `Amazon Titan Embed Text v2`), **Amazon Transcribe Streaming**, **SQLite FTS5 + Persistent Context Store**, and **MediaPipe Face Landmarker**.
 
