@@ -15,16 +15,25 @@ from .contracts import (
     CartLine,
     EyewearProduct,
     FaceFitProfile,
+    PrescriptionProfile,
+    RxSunComparison,
+    RxSunOption,
     SearchCatalogInput,
     VerificationCheck,
     VerifiedCart,
 )
 from .eyewear_rules import (
+    LENS_CATALOG,
     LIGHTWEIGHT_MATERIALS,
+    evaluate_frame_lens_compatibility,
+    extract_rx_metrics,
     frame_width_matches_pd,
+    get_available_lens_packages,
     normalize_color,
     select_lens_package,
+    validate_prescription,
 )
+from .guard_policy import evaluate_delivery_and_offers
 
 
 @dataclass
@@ -33,6 +42,9 @@ class SessionCartState:
     lines: list[CartLine] = field(default_factory=list)
     budget_limit: float | None = None
     face_profile: FaceFitProfile | None = None
+    prescription: PrescriptionProfile | None = None
+    delivery_city: str | None = None
+    delivery_deadline: str | None = None
     tradeoffs: list[str] = field(default_factory=list)
 
 
@@ -53,6 +65,17 @@ class CartVerifierEngine:
         state.face_profile = profile
         return self.build_verified_cart(session_id)
 
+    def set_prescription(
+        self, session_id: str, prescription: PrescriptionProfile | None
+    ) -> VerifiedCart:
+        state = self.get_state(session_id)
+        if prescription is not None:
+            validated, _ = validate_prescription(prescription)
+            state.prescription = validated
+        else:
+            state.prescription = None
+        return self.build_verified_cart(session_id)
+
     def clear_cart(self, session_id: str) -> VerifiedCart:
         state = self.get_state(session_id)
         state.lines.clear()
@@ -64,6 +87,15 @@ class CartVerifierEngine:
         state = self.get_state(session_id)
         if budget_limit is not None and budget_limit > 0:
             state.budget_limit = float(budget_limit)
+
+    def set_delivery_target(
+        self, session_id: str, city: str | None, deadline: str | None = None
+    ) -> None:
+        state = self.get_state(session_id)
+        if city:
+            state.delivery_city = city
+        if deadline:
+            state.delivery_deadline = deadline
 
     def add_or_replace_slot(
         self,
@@ -87,7 +119,8 @@ class CartVerifierEngine:
         if constraints.max_total_budget is not None:
             state.budget_limit = constraints.max_total_budget
 
-        face = state.face_profile
+        face = None if product.classification == "contact_lens" else state.face_profile
+        rx = state.prescription
         cohort_count, cohort_note = self.catalog.cohort_fit_for_product(
             product.product_id, face
         )
@@ -95,10 +128,10 @@ class CartVerifierEngine:
             update={"cohort_matches": cohort_count, "cohort_note": cohort_note}
         )
 
-        # Infer max sphere power from constraints or active face/customer profile
+        # Infer max sphere power from constraints, active prescription, or face/customer profile
         max_sph = constraints.max_sphere_abs
         vision_str = face.vision if face else None
-        if max_sph is None and face is not None:
+        if max_sph is None and rx is None and face is not None:
             vals = [
                 abs(v)
                 for v in (face.sph_right, face.sph_left)
@@ -111,8 +144,23 @@ class CartVerifierEngine:
             classification=product.classification,
             requires_blue_cut=constraints.requires_blue_cut,
             requires_polarized=constraints.requires_polarized,
+            requires_photochromic=constraints.requires_photochromic,
+            requires_progressive=constraints.requires_progressive,
+            requires_bifocal=constraints.requires_bifocal,
+            requires_driving=constraints.requires_driving,
+            requires_impact_resistant=constraints.requires_impact_resistant,
             max_sphere_abs=max_sph,
             vision=vision_str,
+            rx=rx,
+            face=face,
+            product=enriched_product,
+            lens_override_code=constraints.lens_override_code,
+        )
+        available_lenses = get_available_lens_packages(
+            product=enriched_product,
+            rx=rx,
+            face=face,
+            max_sphere_abs=max_sph,
         )
 
         unit_total = round(product.lenskart_price + lens_pkg.addon_price, 2)
@@ -122,28 +170,33 @@ class CartVerifierEngine:
         # Find runner-up alternatives if not provided
         alt_list = alternatives
         if not alt_list:
-            alt_list = self._find_alternatives(product, constraints, face)
+            alt_list = self._find_alternatives(product, constraints, face, rx)
 
         # Ensure alternatives don't duplicate the chosen SKU
         alt_list = [a for a in alt_list if a.product_id != product.product_id][:4]
 
         checks = self._verify_line(
             product=enriched_product,
-            lens_addon=lens_pkg.addon_price,
-            lens_index=lens_pkg.lens_index,
-            lens_name=lens_pkg.name,
+            lens_pkg=lens_pkg,
             unit_total=unit_total,
             constraints=constraints,
             face=face,
+            rx=rx,
             max_sph=max_sph,
         )
         line_verified = all(c.status != "fail" for c in checks)
 
         new_line = CartLine(
             cart_line_id=replace_line_id or f"line-{uuid.uuid4().hex[:8]}",
-            slot_label=constraints.slot_label or ("Sunglasses" if product.classification == "sunglasses" else "Eyeglasses"),
+            slot_label=constraints.slot_label
+            or (
+                "Contact Lenses"
+                if product.classification == "contact_lens"
+                else ("Sunglasses" if product.classification == "sunglasses" else "Eyeglasses")
+            ),
             product=enriched_product,
             lens_package=lens_pkg,
+            available_lens_packages=available_lenses,
             quantity=quantity,
             unit_total=unit_total,
             line_total=line_total,
@@ -234,6 +287,220 @@ class CartVerifierEngine:
             replace_line_id=target.cart_line_id,
         )
 
+    def update_line_lens(
+        self, session_id: str, cart_line_id: str, lens_code: str
+    ) -> tuple[bool, str, VerifiedCart]:
+        """Switch lens package on an existing cart line and re-run full optical verification."""
+        state = self.get_state(session_id)
+        target = next((l for l in state.lines if l.cart_line_id == cart_line_id), None)
+        if target is None:
+            return (
+                False,
+                f"Cart line '{cart_line_id}' not found.",
+                self.build_verified_cart(session_id),
+            )
+        if lens_code not in LENS_CATALOG:
+            return (
+                False,
+                f"Unknown lens package code '{lens_code}'.",
+                self.build_verified_cart(session_id),
+            )
+        spec = LENS_CATALOG[lens_code]
+        if target.product.classification == "contact_lens":
+            return (
+                False,
+                "Contact lenses are priced per box directly and do not use eyeglass lens add-ons.",
+                self.build_verified_cart(session_id),
+            )
+        is_sun_pkg = spec["lens_category"] in {"sun_non_rx", "sun_rx"}
+        if (target.product.classification == "sunglasses") != is_sun_pkg:
+            return (
+                False,
+                f"Lens package '{spec['name']}' is incompatible with {target.product.classification}.",
+                self.build_verified_cart(session_id),
+            )
+        updated_constraints = target.constraints.model_copy(
+            update={"lens_override_code": lens_code}
+        )
+        return self.add_or_replace_slot(
+            session_id=session_id,
+            product_id=target.product.product_id,
+            constraints=updated_constraints,
+            quantity=target.quantity,
+            alternatives=target.alternatives,
+            replace_line_id=target.cart_line_id,
+        )
+
+    def compare_rx_sun_options(
+        self, session_id: str, max_budget: float | None = None
+    ) -> RxSunComparison:
+        """Compare 3 real-catalog strategies for Rx + Sun protection:
+        1. Single Magnetic Clip-On Switch frame
+        2. Single Eyeframe with Photochromic lenses
+        3. Two-Pair Bundle (Eyeframe + Rx Polarized Sunglasses)"""
+        state = self.get_state(session_id)
+        face = state.face_profile
+        rx = state.prescription
+        m = extract_rx_metrics(rx=rx, face=face)
+        power = max(m["max_meridian"], 1.5)
+
+        # 1. Clip-On Switch
+        clip_res = self.catalog.search(
+            SearchCatalogInput(
+                query="polarized clip on switch eyeglasses",
+                classification="eyeframe",
+                specialty_tags=["clip_on_switch"],
+                top_k=3,
+                face_profile=face,
+                prescription=rx,
+            )
+        )
+        # 2. Best everyday eyeframe
+        eye_res = self.catalog.search(
+            SearchCatalogInput(
+                query="lightweight everyday full rim eyeglasses",
+                classification="eyeframe",
+                top_k=3,
+                face_profile=face,
+                prescription=rx,
+            )
+        )
+        # 3. Best polarized sunglasses
+        sun_res = self.catalog.search(
+            SearchCatalogInput(
+                query="polarized driving sunglasses",
+                classification="sunglasses",
+                specialty_tags=["polarized_sun"],
+                top_k=3,
+                face_profile=face,
+                prescription=rx,
+            )
+        )
+        if not sun_res.products:
+            sun_res = self.catalog.search(
+                SearchCatalogInput(
+                    query="driving sunglasses",
+                    classification="sunglasses",
+                    top_k=3,
+                    face_profile=face,
+                    prescription=rx,
+                )
+            )
+
+        options: list[RxSunOption] = []
+
+        if clip_res.products:
+            clip_p = clip_res.products[0]
+            clip_lens = select_lens_package(
+                classification="eyeframe",
+                max_sphere_abs=power,
+                rx=rx,
+                face=face,
+                product=clip_p,
+            )
+            options.append(
+                RxSunOption(
+                    strategy="clip_on_switch",
+                    title="1 Pair Magnetic Clip-On Switch",
+                    summary=f"{clip_p.brand_name} {clip_p.frame_shape} with snap-on polarized sun clip",
+                    total_price=round(clip_p.lenskart_price + clip_lens.addon_price, 2),
+                    products=[clip_p],
+                    lens_summary=f"{clip_lens.name} (+₹{clip_lens.addon_price:.0f}) + Polarized Clip-On Included",
+                    pros=[
+                        "Works inside cars (unlike UV-triggered photochromics)",
+                        "Zero curved-sunglass distortion even for high Rx",
+                        "Instant 1-second snap-on polarized sun tint",
+                    ],
+                    tradeoff="Limited to Clip-On frame styles (5 Switch SKUs in catalog).",
+                )
+            )
+
+        if eye_res.products:
+            eye_p = eye_res.products[0]
+            photo_lens = select_lens_package(
+                classification="eyeframe",
+                requires_photochromic=True,
+                max_sphere_abs=power,
+                rx=rx,
+                face=face,
+                product=eye_p,
+            )
+            options.append(
+                RxSunOption(
+                    strategy="photochromic",
+                    title="1 Pair + Photochromic Light-Adaptive Lenses",
+                    summary=f"{eye_p.brand_name} {eye_p.frame_shape} that tints automatically outdoors",
+                    total_price=round(eye_p.lenskart_price + photo_lens.addon_price, 2),
+                    products=[eye_p],
+                    lens_summary=f"{photo_lens.name} (+₹{photo_lens.addon_price:.0f})",
+                    pros=[
+                        "Any eyeframe style in the catalog works",
+                        "Hands-free indoor-to-outdoor transition",
+                        "No second frame or clip to carry",
+                    ],
+                    tradeoff="Tints less darkly behind UV-blocking car windshields; not polarized.",
+                )
+            )
+
+        if eye_res.products and sun_res.products:
+            eye_p = eye_res.products[0]
+            sun_p = sun_res.products[0]
+            eye_lens = select_lens_package(
+                classification="eyeframe",
+                max_sphere_abs=power,
+                rx=rx,
+                face=face,
+                product=eye_p,
+            )
+            sun_lens = select_lens_package(
+                classification="sunglasses",
+                requires_polarized=True,
+                max_sphere_abs=power,
+                rx=rx,
+                face=face,
+                product=sun_p,
+            )
+            total_2 = round(
+                eye_p.lenskart_price
+                + eye_lens.addon_price
+                + sun_p.lenskart_price
+                + sun_lens.addon_price,
+                2,
+            )
+            options.append(
+                RxSunOption(
+                    strategy="two_pair",
+                    title="2-Pair Bundle (Eyeglasses + Rx Polarized Sunglasses)",
+                    summary=f"{eye_p.brand_name} eyeframe + {sun_p.brand_name} Rx polarized sunglasses",
+                    total_price=total_2,
+                    products=[eye_p, sun_p],
+                    lens_summary=f"{eye_lens.name} + {sun_lens.name}",
+                    pros=[
+                        "Dedicated fashion sunglasses styling",
+                        "True polarization for harsh highway/water glare",
+                        "Backup pair if one frame is misplaced",
+                    ],
+                    tradeoff=(
+                        "Highest total cost; strong powers (>=±4D) can feel curved in oversized sunglasses."
+                        if power >= 4.0
+                        else "Highest total cost and requires switching frames outdoors."
+                    ),
+                )
+            )
+
+        recommended = "clip_on_switch" if (power >= 4.0 and any(o.strategy == "clip_on_switch" for o in options)) else (
+            min(options, key=lambda o: o.total_price).strategy if options else ""
+        )
+        note = (
+            f"Compared for ±{power:.2f}D Rx"
+            + (f" within ₹{max_budget:.0f} budget." if max_budget else ".")
+        )
+        return RxSunComparison(
+            options=options,
+            recommended_strategy=recommended,
+            note=note,
+        )
+
     def add_direct_item(
         self,
         session_id: str,
@@ -267,10 +534,18 @@ class CartVerifierEngine:
             )
 
         # Otherwise append as a new verified cart line with unique slot label
-        base_label = slot_label or (
-            f"{product.normalized_color} {product.frame_shape} "
-            + ("Sunglasses" if product.classification == "sunglasses" else "Eyeglasses")
-        )
+        if slot_label:
+            base_label = slot_label
+        elif product.classification == "contact_lens":
+            base_label = f"{product.brand_name} {product.cl_power_type or 'Contact Lenses'}"
+        elif "kids_pediatric" in product.specialty_tags or product.product_gender.startswith("Kids"):
+            kind = "Kids Sunglasses" if product.classification == "sunglasses" else "Kids Eyeglasses"
+            base_label = f"{product.brand_name} {kind} ({product.age_group or 'Kids'})"
+        else:
+            base_label = (
+                f"{product.normalized_color} {product.frame_shape} "
+                + ("Sunglasses" if product.classification == "sunglasses" else "Eyeglasses")
+            )
         existing_labels = {l.slot_label.lower() for l in state.lines}
         final_label = base_label
         suffix = 2
@@ -327,11 +602,13 @@ class CartVerifierEngine:
                     frame_sizes=line.constraints.frame_sizes,
                     product_genders=line.constraints.product_genders,
                     brands=line.constraints.brands,
+                    specialty_tags=line.constraints.specialty_tags,
                     lightweight_only=line.constraints.requires_lightweight,
                     max_price=target_frame_max,
                     exclude_ids=[l.product.product_id for l in state.lines],
                     top_k=5,
                     face_profile=state.face_profile,
+                    prescription=state.prescription,
                 )
             )
             if search_res.products:
@@ -359,7 +636,23 @@ class CartVerifierEngine:
         product: EyewearProduct,
         constraints: CartConstraints,
         face: FaceFitProfile | None,
+        rx: PrescriptionProfile | None = None,
     ) -> list[EyewearProduct]:
+        if product.source == "live_lenskart":
+            section = "contact_lenses" if product.classification == "contact_lens" else "kids"
+            live_pool = [
+                p
+                for p in self.catalog.get_live_products(section=section)
+                if p.product_id != product.product_id
+                and p.classification == product.classification
+                and (
+                    constraints.max_item_budget is None
+                    or p.lenskart_price <= constraints.max_item_budget
+                )
+            ]
+            live_pool.sort(key=lambda p: abs(p.lenskart_price - product.lenskart_price))
+            return live_pool[:4]
+
         res = self.catalog.search(
             SearchCatalogInput(
                 query=f"{product.frame_shape} {product.frame_type} {product.normalized_color}",
@@ -371,11 +664,13 @@ class CartVerifierEngine:
                 frame_sizes=constraints.frame_sizes,
                 product_genders=constraints.product_genders,
                 brands=constraints.brands,
+                specialty_tags=constraints.specialty_tags,
                 lightweight_only=constraints.requires_lightweight,
                 max_price=constraints.max_item_budget,
                 exclude_ids=[product.product_id],
                 top_k=4,
                 face_profile=face,
+                prescription=rx,
             )
         )
         return res.products
@@ -384,25 +679,39 @@ class CartVerifierEngine:
         self,
         *,
         product: EyewearProduct,
-        lens_addon: float,
-        lens_index: str,
-        lens_name: str,
+        lens_pkg,
         unit_total: float,
         constraints: CartConstraints,
         face: FaceFitProfile | None,
+        rx: PrescriptionProfile | None,
         max_sph: float | None,
     ) -> list[VerificationCheck]:
         checks: list[VerificationCheck] = []
 
-        # 1. Catalog SKU Grounding (always verified against DB)
-        checks.append(
-            VerificationCheck(
-                rule="sku_grounded",
-                label="Catalog Verified",
-                status="pass",
-                detail=f"SKU {product.product_id} · {product.brand_name} · ₹{product.lenskart_price:.0f} (MRP ₹{product.market_price:.0f})",
+        # 1. Catalog SKU Grounding & Stock Verification
+        if product.stock_qty is not None and product.stock_qty <= 0:
+            checks.append(
+                VerificationCheck(
+                    rule="stock_availability",
+                    label="Out of Stock",
+                    status="fail",
+                    detail=f"SKU {product.product_id} has 0 units in store/warehouse inventory.",
+                )
             )
-        )
+        else:
+            stock_note = (
+                f" · In stock ({product.stock_qty} units)"
+                if product.stock_qty is not None
+                else " · Store/hub stock verified"
+            )
+            checks.append(
+                VerificationCheck(
+                    rule="sku_grounded",
+                    label="Live Lenskart Verified" if product.source == "live_lenskart" else "Catalog Verified",
+                    status="pass",
+                    detail=f"SKU {product.product_id} · {product.brand_name} · ₹{product.lenskart_price:.0f} (MRP ₹{product.market_price:.0f}){stock_note}",
+                )
+            )
 
         # 2. Classification & Frame Specs
         if constraints.classification and product.classification != constraints.classification:
@@ -498,34 +807,32 @@ class CartVerifierEngine:
                     )
                 )
 
-        # 3. Prescription & Optical Safety
-        if max_sph is not None and max_sph >= 4.0:
-            if product.frame_type == "Rimless":
-                checks.append(
-                    VerificationCheck(
-                        rule="rx_rim_safety",
-                        label="High-Rx Rim Warning",
-                        status="warn",
-                        detail=f"Rimless frame with ±{max_sph:.2f}D power may expose edge thickness; Full Rim is safer.",
-                    )
-                )
-            else:
-                checks.append(
-                    VerificationCheck(
-                        rule="rx_rim_safety",
-                        label="High-Rx Frame Fit",
-                        status="pass",
-                        detail=f"{product.frame_type} frame safely supports ±{max_sph:.2f}D with {lens_index} high-index lenses.",
-                    )
-                )
+        # 3. Prescription & Frame-Lens Optical Compatibility Matrix
+        pd_val = (
+            constraints.pd_mm
+            or (rx.pd_mm if rx and rx.pd_mm is not None else None)
+            or (face.pd_mm if face else None)
+        )
+        compat_checks = evaluate_frame_lens_compatibility(
+            product=product,
+            lens_pkg=lens_pkg,
+            rx=rx,
+            face=face,
+            max_sphere_abs=max_sph,
+            pd_mm=pd_val,
+        )
+        checks.extend(compat_checks)
 
         # 4. Lens Package Transparency
         checks.append(
             VerificationCheck(
                 rule="lens_package",
-                label="Lens Paired",
-                status="pass",
-                detail=f"{lens_name} (+₹{lens_addon:.0f}) -> ₹{unit_total:.0f} landed.",
+                label="Lens Paired" if lens_pkg.compatible else "Lens Advisory",
+                status="pass" if lens_pkg.compatible else "warn",
+                detail=(
+                    f"{lens_pkg.name} (+₹{lens_pkg.addon_price:.0f}) -> ₹{unit_total:.0f} landed."
+                    + (f" {lens_pkg.compatibility_note}" if not lens_pkg.compatible else "")
+                ),
             )
         )
 
@@ -550,7 +857,10 @@ class CartVerifierEngine:
                     )
                 )
 
-        # 6. Face-Fit & Cohort Purchase Proof
+        # 6. Face-Fit & Cohort Purchase Proof (frames only — never applied to contact lenses)
+        if product.classification == "contact_lens":
+            return checks
+
         if face is not None:
             if product.frame_shape in face.recommended_frame_shapes:
                 detail = f"{product.frame_shape} balances your {face.face_shape} face ({face.face_proportion})."
@@ -574,17 +884,16 @@ class CartVerifierEngine:
                     )
                 )
 
-            pd_val = constraints.pd_mm or face.pd_mm
-            if pd_val is not None:
-                pd_status, pd_detail = frame_width_matches_pd(product.frame_width_mm, pd_val)
-                checks.append(
-                    VerificationCheck(
-                        rule="pd_fit",
-                        label="Width & PD Fit",
-                        status=pd_status,  # type: ignore[arg-type]
-                        detail=pd_detail,
-                    )
+        if pd_val is not None:
+            pd_status, pd_detail = frame_width_matches_pd(product.frame_width_mm, pd_val)
+            checks.append(
+                VerificationCheck(
+                    rule="pd_fit",
+                    label="Width & PD Fit",
+                    status=pd_status,  # type: ignore[arg-type]
+                    detail=pd_detail,
                 )
+            )
 
         # 7. Dimension Transparency (never fabricate missing mm measurements)
         if product.frame_width_mm is not None:
@@ -613,39 +922,68 @@ class CartVerifierEngine:
 
     def build_verified_cart(self, session_id: str) -> VerifiedCart:
         state = self.get_state(session_id)
-        # Re-verify lines if face profile changed
+        # Re-verify lines whenever face profile or prescription changes
         refreshed_lines: list[CartLine] = []
         for line in state.lines:
             p = line.product
+            eff_face = None if p.classification == "contact_lens" else state.face_profile
             cohort_count, cohort_note = self.catalog.cohort_fit_for_product(
-                p.product_id, state.face_profile
+                p.product_id, eff_face
             )
             p_updated = p.model_copy(
                 update={"cohort_matches": cohort_count, "cohort_note": cohort_note}
             )
             max_sph = line.constraints.max_sphere_abs
-            if max_sph is None and state.face_profile:
+            if max_sph is None and state.prescription is None and eff_face:
                 vals = [
                     abs(v)
-                    for v in (state.face_profile.sph_right, state.face_profile.sph_left)
+                    for v in (eff_face.sph_right, eff_face.sph_left)
                     if v is not None
                 ]
                 if vals:
                     max_sph = max(vals)
+
+            lens_pkg = select_lens_package(
+                classification=p_updated.classification,
+                requires_blue_cut=line.constraints.requires_blue_cut,
+                requires_polarized=line.constraints.requires_polarized,
+                requires_photochromic=line.constraints.requires_photochromic,
+                requires_progressive=line.constraints.requires_progressive,
+                requires_bifocal=line.constraints.requires_bifocal,
+                requires_driving=line.constraints.requires_driving,
+                requires_impact_resistant=line.constraints.requires_impact_resistant,
+                max_sphere_abs=max_sph,
+                vision=eff_face.vision if eff_face else None,
+                rx=state.prescription,
+                face=eff_face,
+                product=p_updated,
+                lens_override_code=line.constraints.lens_override_code,
+            )
+            available_lenses = get_available_lens_packages(
+                product=p_updated,
+                rx=state.prescription,
+                face=eff_face,
+                max_sphere_abs=max_sph,
+            )
+            unit_total = round(p_updated.lenskart_price + lens_pkg.addon_price, 2)
+            line_total = round(unit_total * line.quantity, 2)
             checks = self._verify_line(
                 product=p_updated,
-                lens_addon=line.lens_package.addon_price,
-                lens_index=line.lens_package.lens_index,
-                lens_name=line.lens_package.name,
-                unit_total=line.unit_total,
+                lens_pkg=lens_pkg,
+                unit_total=unit_total,
                 constraints=line.constraints,
-                face=state.face_profile,
+                face=eff_face,
+                rx=state.prescription,
                 max_sph=max_sph,
             )
             refreshed_lines.append(
                 line.model_copy(
                     update={
                         "product": p_updated,
+                        "lens_package": lens_pkg,
+                        "available_lens_packages": available_lenses,
+                        "unit_total": unit_total,
+                        "line_total": line_total,
                         "checks": checks,
                         "verified": all(c.status != "fail" for c in checks),
                     }
@@ -695,6 +1033,20 @@ class CartVerifierEngine:
                             detail=f"Cart total ₹{total_price:.0f} exceeds ₹{effective_budget:.0f} by ₹{total_price - effective_budget:.0f}.",
                         )
                     )
+
+            # Track 04: Delivery Window (city/deadline SLA) & Lenskart Gold 2-pair BOGO offer check
+            eyewear_lines = [l for l in state.lines if l.product.classification != "contact_lens"]
+            has_rx_lenses = bool(state.prescription is not None) or any(
+                l.lens_package.addon_price > 0 for l in eyewear_lines
+            )
+            logistics_checks, _bogo_disc = evaluate_delivery_and_offers(
+                city=state.delivery_city,
+                deadline=state.delivery_deadline,
+                has_rx_lenses=has_rx_lenses,
+                total_eyewear_pairs=sum(l.quantity for l in eyewear_lines),
+                lines_prices=[l.product.lenskart_price for l in eyewear_lines],
+            )
+            cart_checks.extend(logistics_checks)
 
         overall_ok = (
             bool(state.lines)

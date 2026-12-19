@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
 import {
   Camera,
   CheckCircle2,
@@ -12,17 +11,22 @@ import {
 import { analyzeFace } from "../api";
 import type {
   CapturedSelfie,
-  EyeAnchor,
   FaceFitProfile,
   FaceProportion,
   FaceShape,
 } from "../types";
+import { detectSelfieFromCanvas } from "../utils/faceLandmarks";
 
 interface FaceFitModalProps {
   open: boolean;
   existingProfile: FaceFitProfile | null;
   onClose: () => void;
-  onApplyProfile: (profile: FaceFitProfile, selfie?: CapturedSelfie) => void;
+  onApplyProfile: (
+    profile: FaceFitProfile,
+    selfie?: CapturedSelfie,
+    options?: { autoRecommend?: boolean }
+  ) => void;
+  onOpenRxModal?: () => void;
 }
 
 const FACE_SHAPES: FaceShape[] = ["Oval", "Round", "Square", "Heart", "Oblong"];
@@ -78,79 +82,105 @@ const SAMPLE_PRESETS: Array<{
   },
 ];
 
-let cachedLandmarker: FaceLandmarker | null = null;
+const FALLBACK_SHAPE_RULES: Record<FaceShape, { recommend: string[]; avoid: string[] }> = {
+  Round: {
+    recommend: ["Rectangle", "Square", "Geometric", "Cat Eye", "Clubmaster"],
+    avoid: ["Round", "Oval"],
+  },
+  Square: {
+    recommend: ["Round", "Oval", "Aviator", "Cat Eye", "Clubmaster"],
+    avoid: ["Square", "Rectangle"],
+  },
+  Oval: {
+    recommend: ["Rectangle", "Square", "Round", "Aviator", "Cat Eye", "Geometric", "Clubmaster"],
+    avoid: [],
+  },
+  Heart: {
+    recommend: ["Round", "Oval", "Aviator", "Rectangle", "Cat Eye"],
+    avoid: ["Square"],
+  },
+  Oblong: {
+    recommend: ["Square", "Round", "Aviator", "Geometric", "Clubmaster", "Cat Eye"],
+    avoid: ["Rectangle"],
+  },
+};
 
-async function getFaceLandmarker(): Promise<FaceLandmarker> {
-  if (cachedLandmarker) return cachedLandmarker;
-  const resolver = await FilesetResolver.forVisionTasks(
-    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm"
-  );
-  const modelAssetPath =
-    "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
-  try {
-    cachedLandmarker = await FaceLandmarker.createFromOptions(resolver, {
-      baseOptions: { modelAssetPath, delegate: "GPU" },
-      runningMode: "IMAGE",
-      numFaces: 1,
-    });
-  } catch {
-    cachedLandmarker = await FaceLandmarker.createFromOptions(resolver, {
-      baseOptions: { modelAssetPath, delegate: "CPU" },
-      runningMode: "IMAGE",
-      numFaces: 1,
-    });
+const FALLBACK_SKIN_COLORS: Record<string, string[]> = {
+  "Wheatish Fair": ["Black", "Blue", "Tortoise", "Rose Gold", "Silver", "Grey", "Transparent"],
+  Wheatish: ["Gold", "Brown", "Tortoise", "Black", "Green", "Gunmetal"],
+  "Wheatish Brown": ["Gold", "Brown", "Tortoise", "Black", "Blue", "Copper"],
+  Brown: ["Gold", "Tortoise", "Brown", "Black", "Rose Gold", "Green", "Blue"],
+  "Dark Brown": ["Gold", "Crystal", "Transparent", "Tortoise", "Blue", "Silver", "Red"],
+  "Very Dark": ["Gold", "Silver", "Crystal", "Transparent", "Rose Gold", "Blue", "Red"],
+};
+
+const FALLBACK_PROPORTION_SIZES: Record<FaceProportion, string[]> = {
+  "wide / short": ["Wide", "Extra Wide", "Medium"],
+  balanced: ["Medium", "Wide", "Narrow"],
+  "long / narrow": ["Narrow", "Extra Narrow", "Medium"],
+};
+
+function buildFallbackFaceProfile(
+  metrics: Record<string, number>,
+  overrides?: {
+    face_shape?: FaceShape;
+    face_proportion?: FaceProportion;
+    skin_tone?: string;
+    pd_mm?: number;
+    source?: "selfie" | "manual";
   }
-  return cachedLandmarker;
-}
+): FaceFitProfile {
+  const lengthToWidth = metrics.length_to_width ?? 1.32;
+  const jawToCheek = metrics.jaw_to_cheek ?? 0.8;
+  const foreheadToJaw = metrics.forehead_to_jaw ?? 1.05;
 
-function extractGeometry(
-  landmarks: Array<{ x: number; y: number }>,
-  width: number,
-  height: number
-): { metrics: Record<string, number>; anchor: EyeAnchor } {
-  const px = (idx: number) => ({
-    x: landmarks[idx].x * width,
-    y: landmarks[idx].y * height,
-  });
-  const dist = (a: { x: number; y: number }, b: { x: number; y: number }) =>
-    Math.hypot(a.x - b.x, a.y - b.y);
+  let geoShape: FaceShape;
+  let geoProp: FaceProportion;
+  if (lengthToWidth >= 1.46) {
+    geoProp = "long / narrow";
+    geoShape = "Oblong";
+  } else if (lengthToWidth <= 1.24) {
+    geoProp = "wide / short";
+    geoShape = jawToCheek >= 0.84 ? "Square" : "Round";
+  } else {
+    geoProp = "balanced";
+    if (foreheadToJaw >= 1.18 && jawToCheek <= 0.78) {
+      geoShape = "Heart";
+    } else if (jawToCheek >= 0.86) {
+      geoShape = "Square";
+    } else {
+      geoShape = "Oval";
+    }
+  }
 
-  // Canonical MediaPipe FaceMesh indices
-  const foreheadTop = px(10);
-  const chin = px(152);
-  const leftCheek = px(234);
-  const rightCheek = px(454);
-  const leftForehead = px(54);
-  const rightForehead = px(284);
-  const leftJaw = px(172);
-  const rightJaw = px(397);
-  const leftEyeOuter = px(33);
-  const rightEyeOuter = px(263);
-  const noseBridge = px(168);
-
-  const faceLength = dist(foreheadTop, chin);
-  const cheekWidth = Math.max(1, dist(leftCheek, rightCheek));
-  const foreheadWidth = dist(leftForehead, rightForehead);
-  const jawWidth = Math.max(1, dist(leftJaw, rightJaw));
-  const outerEyeSpan = dist(leftEyeOuter, rightEyeOuter);
-
-  // Estimate PD (adult human cheekbone width averages ~138mm; map eye-center ratio to 56-68mm)
-  const ipdRatio = outerEyeSpan / cheekWidth;
-  const estPd = Math.min(68, Math.max(56, Number((ipdRatio * 94).toFixed(1))));
+  const faceShape = overrides?.face_shape ?? geoShape;
+  const faceProportion = overrides?.face_proportion ?? geoProp;
+  const skinTone = overrides?.skin_tone ?? "Brown";
+  const pdMm = overrides?.pd_mm ?? metrics.estimated_pd_mm ?? null;
+  const rules = FALLBACK_SHAPE_RULES[faceShape];
+  const colors = FALLBACK_SKIN_COLORS[skinTone] ?? FALLBACK_SKIN_COLORS.Brown;
+  const sizes =
+    pdMm != null
+      ? pdMm < 60
+        ? ["Narrow", "Extra Narrow", "Medium"]
+        : pdMm > 64
+          ? ["Wide", "Extra Wide", "Medium"]
+          : ["Medium", "Wide", "Narrow"]
+      : FALLBACK_PROPORTION_SIZES[faceProportion];
 
   return {
-    metrics: {
-      length_to_width: Number((faceLength / cheekWidth).toFixed(3)),
-      jaw_to_cheek: Number((jawWidth / cheekWidth).toFixed(3)),
-      forehead_to_jaw: Number((foreheadWidth / jawWidth).toFixed(3)),
-      estimated_pd_mm: estPd,
-    },
-    anchor: {
-      leftEyeOuter,
-      rightEyeOuter,
-      noseBridge,
-      faceWidthPx: cheekWidth,
-    },
+    face_shape: faceShape,
+    skin_tone: skinTone,
+    face_proportion: faceProportion,
+    recommended_frame_shapes: rules.recommend,
+    avoid_frame_shapes: rules.avoid,
+    recommended_sizes: sizes,
+    recommended_colors: colors,
+    pd_mm: pdMm,
+    source: overrides?.source ?? "selfie",
+    confidence: Object.keys(metrics).length > 0 ? 0.78 : 0.7,
+    reasoning: `${faceShape} face (${faceProportion}) pairs best with ${rules.recommend.slice(0, 3).join(", ")} frames to balance facial angles; ${skinTone} skin tone complements ${colors.slice(0, 3).join(", ")} finishes.`,
+    geometry_metrics: metrics,
   };
 }
 
@@ -209,9 +239,11 @@ export function FaceFitModal({
   existingProfile,
   onClose,
   onApplyProfile,
+  onOpenRxModal,
 }: FaceFitModalProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const resultPanelRef = useRef<HTMLDivElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
   const [cameraActive, setCameraActive] = useState(false);
@@ -268,32 +300,17 @@ export function FaceFitModal({
   const runAnalysisOnCanvas = async (canvas: HTMLCanvasElement, cleanDataUrl: string) => {
     setAnalyzing(true);
     setStatusText("Running MediaPipe Face Landmarker geometry...");
-    let metrics: Record<string, number> = {};
-    let anchor: EyeAnchor | undefined;
 
-    try {
-      const landmarker = await getFaceLandmarker();
-      const det = landmarker.detect(canvas);
-      if (det.faceLandmarks && det.faceLandmarks.length > 0) {
-        const lms = det.faceLandmarks[0];
-        const extracted = extractGeometry(lms, canvas.width, canvas.height);
-        metrics = extracted.metrics;
-        anchor = extracted.anchor;
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          drawGeometryOverlay(ctx, lms, canvas.width, canvas.height);
-        }
+    const { selfie: capturedSelfie, metrics, landmarks } = await detectSelfieFromCanvas(
+      canvas,
+      cleanDataUrl
+    );
+    if (landmarks) {
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        drawGeometryOverlay(ctx, landmarks, canvas.width, canvas.height);
       }
-    } catch {
-      // MediaPipe fallback: still run Bedrock Claude Vision directly on the selfie
     }
-
-    const capturedSelfie: CapturedSelfie = {
-      dataUrl: cleanDataUrl,
-      width: canvas.width,
-      height: canvas.height,
-      anchor,
-    };
     setCaptured(capturedSelfie);
 
     setStatusText("Analyzing face structure & undertone with AWS Bedrock Claude Vision...");
@@ -305,9 +322,13 @@ export function FaceFitModal({
       setResultProfile(profile);
       setStatusText("");
     } catch {
-      setStatusText("Analysis completed with geometric baseline.");
+      setResultProfile(buildFallbackFaceProfile(metrics, { source: "selfie" }));
+      setStatusText("");
     } finally {
       setAnalyzing(false);
+      setTimeout(() => {
+        resultPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 60);
     }
   };
 
@@ -353,43 +374,77 @@ export function FaceFitModal({
   const applySamplePreset = async (preset: (typeof SAMPLE_PRESETS)[number]) => {
     setAnalyzing(true);
     setStatusText("Generating cohort-backed fit profile...");
+    const presetMetrics = {
+      estimated_pd_mm: preset.pd,
+      length_to_width:
+        preset.prop === "long / narrow"
+          ? 1.5
+          : preset.prop === "wide / short"
+            ? 1.2
+            : 1.34,
+      jaw_to_cheek: preset.shape === "Square" ? 0.88 : 0.77,
+      forehead_to_jaw: preset.shape === "Heart" ? 1.22 : 1.04,
+    };
     try {
       const profile = await analyzeFace({
-        geometry_metrics: {
-          estimated_pd_mm: preset.pd,
-          length_to_width:
-            preset.prop === "long / narrow"
-              ? 1.5
-              : preset.prop === "wide / short"
-                ? 1.2
-                : 1.34,
-          jaw_to_cheek: preset.shape === "Square" ? 0.88 : 0.77,
-          forehead_to_jaw: preset.shape === "Heart" ? 1.22 : 1.04,
-        },
+        geometry_metrics: presetMetrics,
       });
+      const rules = FALLBACK_SHAPE_RULES[preset.shape];
+      const colors = FALLBACK_SKIN_COLORS[preset.tone] ?? profile.recommended_colors;
       setResultProfile({
         ...profile,
         face_shape: preset.shape,
         face_proportion: preset.prop,
         skin_tone: preset.tone,
         pd_mm: preset.pd,
+        recommended_frame_shapes: rules.recommend,
+        avoid_frame_shapes: rules.avoid,
+        recommended_colors: colors,
+        reasoning: `${preset.shape} face (${preset.prop}) pairs best with ${rules.recommend.slice(0, 3).join(", ")} frames to balance facial angles; ${preset.tone} skin tone complements ${colors.slice(0, 3).join(", ")} finishes.`,
       });
+    } catch {
+      setResultProfile(
+        buildFallbackFaceProfile(presetMetrics, {
+          face_shape: preset.shape,
+          face_proportion: preset.prop,
+          skin_tone: preset.tone,
+          pd_mm: preset.pd,
+          source: "manual",
+        })
+      );
     } finally {
       setAnalyzing(false);
       setStatusText("");
+      setTimeout(() => {
+        resultPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 60);
     }
   };
 
   const handleManualOverride = (patch: Partial<FaceFitProfile>) => {
     if (!resultProfile) return;
-    setResultProfile({ ...resultProfile, ...patch });
+    const nextShape = patch.face_shape ?? resultProfile.face_shape;
+    const nextProp = patch.face_proportion ?? resultProfile.face_proportion;
+    const nextTone = patch.skin_tone ?? resultProfile.skin_tone;
+    const rules = FALLBACK_SHAPE_RULES[nextShape];
+    setResultProfile({
+      ...resultProfile,
+      ...patch,
+      recommended_frame_shapes: rules ? rules.recommend : resultProfile.recommended_frame_shapes,
+      avoid_frame_shapes: rules ? rules.avoid : resultProfile.avoid_frame_shapes,
+      recommended_colors: FALLBACK_SKIN_COLORS[nextTone] ?? resultProfile.recommended_colors,
+      recommended_sizes:
+        patch.face_proportion && !resultProfile.pd_mm
+          ? FALLBACK_PROPORTION_SIZES[nextProp]
+          : resultProfile.recommended_sizes,
+    });
   };
 
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#191726]/45 p-4 backdrop-blur-md">
-      <div className="aurora-bg max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-[32px] border border-white/85 p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#191726]/45 p-3 backdrop-blur-md sm:p-4">
+      <div className="aurora-bg max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-[24px] border border-white/85 p-4 shadow-2xl sm:rounded-[32px] sm:p-6 lg:max-h-[92vh]">
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
@@ -501,7 +556,10 @@ export function FaceFitModal({
           </div>
 
           {/* Right: Structured Fit Profile & Manual Overrides */}
-          <div className="glass-tile flex flex-col justify-between rounded-[26px] p-4">
+          <div
+            ref={resultPanelRef}
+            className="glass-tile flex flex-col justify-between rounded-[26px] p-4"
+          >
             {resultProfile ? (
               <div className="space-y-3.5">
                 <div className="flex items-center justify-between">
@@ -565,7 +623,7 @@ export function FaceFitModal({
                   <select
                     value={resultProfile.skin_tone}
                     onChange={(e) => handleManualOverride({ skin_tone: e.target.value })}
-                    className="mt-1 w-full rounded-xl border border-[#e3dcff] bg-white px-3 py-2 text-xs font-semibold text-[#191726] focus:border-[#7c62e8] focus:outline-none"
+                    className="mt-1 w-full rounded-xl border border-[#e3dcff] bg-white px-3 py-2 text-base font-semibold text-[#191726] focus:border-[#7c62e8] focus:outline-none lg:text-xs touch-device:text-base"
                   >
                     {SKIN_TONES.map((st) => (
                       <option key={st} value={st}>
@@ -625,18 +683,41 @@ export function FaceFitModal({
               </div>
             )}
 
-            <button
-              disabled={!resultProfile}
-              onClick={() => {
-                if (resultProfile) {
-                  onApplyProfile(resultProfile, captured || undefined);
-                  onClose();
-                }
-              }}
-              className="violet-pill mt-4 w-full rounded-full py-3 text-xs font-bold text-white transition disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Apply Face Fit to Shopping Agent
-            </button>
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                disabled={!resultProfile}
+                onClick={() => {
+                  if (resultProfile) {
+                    onApplyProfile(resultProfile, captured || undefined, {
+                      autoRecommend: true,
+                    });
+                    onClose();
+                  }
+                }}
+                className="violet-pill w-full rounded-full py-3 text-xs font-bold text-white transition disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Apply Face Fit &amp; Find Matching Frames
+              </button>
+              {onOpenRxModal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (resultProfile) {
+                      onApplyProfile(resultProfile, captured || undefined, {
+                        autoRecommend: false,
+                      });
+                    }
+                    onClose();
+                    onOpenRxModal();
+                  }}
+                  className="w-full rounded-full bg-[#f3efff] py-2.5 text-xs font-bold text-[#6d52df] transition hover:bg-[#e8e1ff]"
+                >
+                  {resultProfile
+                    ? "Apply Face Fit & Scan / Add Prescription →"
+                    : "Skip to Prescription Scan / Entry →"}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

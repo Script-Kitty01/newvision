@@ -222,8 +222,8 @@ export function VoiceModal({ open, onClose, onSubmitTranscript }: VoiceModalProp
   const dynamicScale = recording ? 1 + audioLevel * 0.16 : 1;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#191726]/40 p-4 backdrop-blur-md">
-      <div className="aurora-bg relative flex w-full max-w-md flex-col items-center overflow-hidden rounded-[36px] border border-white/80 p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#191726]/40 p-3 backdrop-blur-md sm:p-4">
+      <div className="aurora-bg relative flex max-h-[92dvh] w-full max-w-md flex-col items-center overflow-y-auto rounded-[28px] border border-white/80 p-4 shadow-2xl sm:rounded-[36px] sm:p-6 lg:max-h-none lg:overflow-hidden">
         {/* Top Row */}
         <div className="flex w-full items-center justify-between">
           <button
@@ -258,7 +258,7 @@ export function VoiceModal({ open, onClose, onSubmitTranscript }: VoiceModalProp
           disabled={transcribing}
           aria-label={recording ? "Stop recording" : "Start recording"}
           style={{ transform: `scale(${dynamicScale.toFixed(3)})` }}
-          className={`voice-orb mt-6 flex h-48 w-48 cursor-pointer items-center justify-center transition-transform duration-75 ${
+          className={`voice-orb mt-4 flex h-36 w-36 shrink-0 cursor-pointer items-center justify-center transition-transform duration-75 sm:mt-6 sm:h-48 sm:w-48 ${
             recording ? "voice-orb-active" : ""
           }`}
         >
@@ -306,13 +306,21 @@ export function VoiceModal({ open, onClose, onSubmitTranscript }: VoiceModalProp
 
         {/* Editable transcript & quick voice prompts */}
         <div className="mt-3 w-full space-y-2">
-          <input
-            type="text"
-            value={transcript}
-            onChange={(e) => setTranscript(e.target.value)}
-            placeholder="Your spoken transcript appears here (editable)..."
-            className="w-full rounded-full bg-white/90 px-4 py-2 text-xs font-medium text-[#191726] shadow-2xs ring-1 ring-white focus:ring-[#9d85f6] focus:outline-none"
-          />
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSend();
+            }}
+          >
+            <input
+              type="text"
+              enterKeyHint="send"
+              value={transcript}
+              onChange={(e) => setTranscript(e.target.value)}
+              placeholder="Your spoken transcript appears here (editable)..."
+              className="w-full rounded-full bg-white/90 px-4 py-2 text-base font-medium text-[#191726] shadow-2xs ring-1 ring-white focus:ring-[#9d85f6] focus:outline-none lg:text-xs touch-device:text-base"
+            />
+          </form>
           <div className="flex flex-wrap justify-center gap-1.5">
             {VOICE_EXAMPLES.map((ex, i) => (
               <button

@@ -1,8 +1,10 @@
 import type {
   ChatResponse,
-  CustomerSample,
   FaceFitProfile,
   HealthInfo,
+  PrescriptionProfile,
+  RxParseResponse,
+  ShoppingMode,
   TraceStep,
   VerifiedCart,
 } from "./types";
@@ -12,28 +14,6 @@ const API_BASE = "";
 export async function fetchHealth(): Promise<HealthInfo> {
   const res = await fetch(`${API_BASE}/api/health`);
   if (!res.ok) throw new Error("Health check failed");
-  return res.json();
-}
-
-export async function fetchSampleCustomers(): Promise<CustomerSample[]> {
-  const res = await fetch(`${API_BASE}/api/customers`);
-  if (!res.ok) throw new Error("Failed to load customers");
-  return res.json();
-}
-
-export async function applyCustomerProfile(
-  customerId: string,
-  sessionId: string
-): Promise<{
-  customer: CustomerSample;
-  face_profile: FaceFitProfile;
-  cart: VerifiedCart;
-}> {
-  const res = await fetch(
-    `${API_BASE}/api/customers/${encodeURIComponent(customerId)}/apply?session_id=${encodeURIComponent(sessionId)}`,
-    { method: "POST" }
-  );
-  if (!res.ok) throw new Error("Failed to apply customer profile");
   return res.json();
 }
 
@@ -68,11 +48,75 @@ export async function syncSessionFaceProfile(
   return res.json();
 }
 
+export async function parsePrescriptionImage(params: {
+  image_base64: string;
+  existing_pd_mm?: number | null;
+}): Promise<RxParseResponse> {
+  const res = await fetch(`${API_BASE}/api/rx/parse`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) throw new Error("Prescription scan failed");
+  return res.json();
+}
+
+export async function validatePrescription(
+  rx: PrescriptionProfile
+): Promise<RxParseResponse> {
+  const res = await fetch(`${API_BASE}/api/rx/validate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(rx),
+  });
+  if (!res.ok) throw new Error("Prescription validation failed");
+  return res.json();
+}
+
+export async function syncSessionPrescription(
+  sessionId: string,
+  prescription: PrescriptionProfile | null
+): Promise<VerifiedCart> {
+  const res = await fetch(
+    `${API_BASE}/api/rx/profile/${encodeURIComponent(sessionId)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(prescription),
+    }
+  );
+  if (!res.ok) throw new Error("Failed to sync prescription");
+  return res.json();
+}
+
+export async function updateCartLineLens(
+  sessionId: string,
+  cartLineId: string,
+  lensCode: string
+): Promise<VerifiedCart> {
+  const res = await fetch(`${API_BASE}/api/cart/lens`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      session_id: sessionId,
+      cart_line_id: cartLineId,
+      lens_code: lensCode,
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(errText || "Failed to update lens package");
+  }
+  return res.json();
+}
+
 export async function streamChatTurn(
   params: {
     session_id: string;
     message: string;
+    mode?: ShoppingMode;
     face_profile?: FaceFitProfile | null;
+    prescription?: PrescriptionProfile | null;
   },
   callbacks: {
     onStatus?: (message: string) => void;
@@ -206,6 +250,46 @@ export async function clearCart(sessionId: string): Promise<VerifiedCart> {
 
 export function getProxiedImageUrl(imageUrl: string): string {
   return `${API_BASE}/api/image-proxy?url=${encodeURIComponent(imageUrl)}`;
+}
+
+const _tryOnFrontCache = new Map<string, Promise<import("./types").TryOnFrontResponse>>();
+
+export function generateTryOnFront(
+  product: import("./types").EyewearProduct
+): Promise<import("./types").TryOnFrontResponse> {
+  const cacheKey = `${product.product_id}::${product.image_url}`;
+  const existing = _tryOnFrontCache.get(cacheKey);
+  if (existing) return existing;
+
+  const promise = fetch(`${API_BASE}/api/tryon/generate-front`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      product_id: product.product_id,
+      product_name: product.product_name,
+      brand_name: product.brand_name,
+      classification: product.classification,
+      frame_shape: product.frame_shape,
+      frame_type: product.frame_type,
+      frame_material: product.frame_material,
+      frame_color: product.frame_color,
+      image_url: product.image_url,
+      side_image_url: product.side_image_url ?? null,
+    }),
+  })
+    .then(async (res) => {
+      if (!res.ok) {
+        throw new Error(`Front overlay generation failed (${res.status})`);
+      }
+      return (await res.json()) as import("./types").TryOnFrontResponse;
+    })
+    .catch((err) => {
+      _tryOnFrontCache.delete(cacheKey);
+      throw err;
+    });
+
+  _tryOnFrontCache.set(cacheKey, promise);
+  return promise;
 }
 
 export async function transcribeVoiceAudio(

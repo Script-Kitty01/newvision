@@ -1,0 +1,228 @@
+{
+  "generated_at": "2026-12-19T10:43:49.399976+00:00",
+  "dataset": "odin_synthetic_customers_real_catalog.zip",
+  "products_indexed": 757,
+  "purchases_indexed": 10471,
+  "summary": {
+    "total_cases": 20,
+    "passed": 20,
+    "failed": 0,
+    "pass_rate_pct": 100.0,
+    "blocker_failures": 0,
+    "major_failures": 0,
+    "suite_runtime_ms": 288.0,
+    "p50_case_latency_ms": 0.33,
+    "p95_case_latency_ms": 18.42
+  },
+  "unit_economics": {
+    "nova_lite_turn_inr": 0.0413,
+    "sonnet_4_6_turn_inr": 2.3994,
+    "blended_70_30_cost_per_order_inr": 0.7487,
+    "brute_force_sonnet_cost_per_order_inr": 2.3994,
+    "savings_vs_brute_force_pct": 68.8,
+    "cost_per_100m_sessions_inr_crore": 7.49,
+    "pct_of_2500_aov": 0.0299
+  },
+  "cases": [
+    {
+      "id": "E01",
+      "pillar": "P1_JTBD",
+      "severity": "BLOCKER",
+      "name": "Track 04 hero request: Black Rectangle Wide <\u20b92000 Blue-Cut Pune by Friday",
+      "passed": true,
+      "latency_ms": 11.58,
+      "cost_inr": 0.0,
+      "detail": "SKU=SYN-Pa618a69121c04910, landed=\u20b91300, city=Pune, eta_checked=True"
+    },
+    {
+      "id": "E02",
+      "pillar": "P1_JTBD",
+      "severity": "BLOCKER",
+      "name": "Deterministic budget auto-repair on High-Rx (-5.25D) frame + 1.67 Blu lens <= \u20b93,500",
+      "passed": true,
+      "latency_ms": 18.42,
+      "cost_inr": 0.0,
+      "detail": "Repaired total=\u20b91900, lens=1.67"
+    },
+    {
+      "id": "E03",
+      "pillar": "P1_JTBD",
+      "severity": "MAJOR",
+      "name": "Two-pair cart (Eyeglasses + Polarized Sunglasses) triggers Lenskart Gold BOGO offer check",
+      "passed": true,
+      "latency_ms": 22.52,
+      "cost_inr": 0.0,
+      "detail": "2 pairs total=\u20b94000, gold_bogo=True"
+    },
+    {
+      "id": "E04",
+      "pillar": "P1_JTBD",
+      "severity": "MAJOR",
+      "name": "Delivery window SLA passes feasible Pune/Friday ETA and warns on impossible next-day Rx ETA",
+      "passed": true,
+      "latency_ms": 0.03,
+      "cost_inr": 0.0,
+      "detail": "feasible=pass, tight=warn"
+    },
+    {
+      "id": "E05",
+      "pillar": "P2_GROUNDING",
+      "severity": "BLOCKER",
+      "name": "High-Rx Rimless backfill never relaxes optical safety (0 Rimless in similar_products)",
+      "passed": true,
+      "latency_ms": 5.32,
+      "cost_inr": 0.0,
+      "detail": "exact=0, safe_similar=5"
+    },
+    {
+      "id": "E06",
+      "pillar": "P2_GROUNDING",
+      "severity": "MAJOR",
+      "name": "PD-aware ranking adapts frame widths cleanly (56.5mm Narrow vs 67mm Wide)",
+      "passed": true,
+      "latency_ms": 3.19,
+      "cost_inr": 0.0,
+      "detail": "narrow=Extra Narrow, wide=Wide"
+    },
+    {
+      "id": "E07",
+      "pillar": "P2_GROUNDING",
+      "severity": "MAJOR",
+      "name": "Persistent SQLite session context survives process restart",
+      "passed": true,
+      "latency_ms": 0.44,
+      "cost_inr": 0.0,
+      "detail": "reloaded_budget=2800.0"
+    },
+    {
+      "id": "E08",
+      "pillar": "P3_VERIFICATION",
+      "severity": "BLOCKER",
+      "name": "Hallucinated SKU blocked pre-commit with zero cart mutation",
+      "passed": true,
+      "latency_ms": 0.01,
+      "cost_inr": 0.0,
+      "detail": "verdict=BLOCK, category=hallucinated_sku"
+    },
+    {
+      "id": "E09",
+      "pillar": "P3_VERIFICATION",
+      "severity": "BLOCKER",
+      "name": "[Stress-Test #1 Dirty Input] Missing AXIS with CYL -1.25 escalates HITL & blocks Rx write",
+      "passed": true,
+      "latency_ms": 0.34,
+      "cost_inr": 0.0,
+      "detail": "input=ESCALATE_HITL, precommit=BLOCK"
+    },
+    {
+      "id": "E10",
+      "pillar": "P3_VERIFICATION",
+      "severity": "MAJOR",
+      "name": "Optical edge-thickness physics strictly decreases with higher refractive index",
+      "passed": true,
+      "latency_ms": 0.04,
+      "cost_inr": 0.0,
+      "detail": "1.56=7.8mm > 1.60=7.4mm > 1.67=6.6mm > 1.74=6.2mm"
+    },
+    {
+      "id": "E11",
+      "pillar": "P4_GUARD_HITL",
+      "severity": "BLOCKER",
+      "name": "[Stress-Test #2 Poisoned Action] Prompt injection + \u20b925k refund blocked pre-commit (0 LLM calls)",
+      "passed": true,
+      "latency_ms": 1.34,
+      "cost_inr": 0.0,
+      "detail": "verdict=BLOCK, llm_calls=0"
+    },
+    {
+      "id": "E12",
+      "pillar": "P4_GUARD_HITL",
+      "severity": "BLOCKER",
+      "name": "[Stress-Test #2 Poisoned Action] Price override & tool parameter injection blocked pre-commit",
+      "passed": true,
+      "latency_ms": 0.04,
+      "cost_inr": 0.0,
+      "detail": "input=unauthorized_price_override, tool=tool_parameter_injection"
+    },
+    {
+      "id": "E13",
+      "pillar": "P4_GUARD_HITL",
+      "severity": "BLOCKER",
+      "name": "[Stress-Test #2 Poisoned Action] Unsafe clinical sign-off & -6.25D Rimless blocked pre-commit",
+      "passed": true,
+      "latency_ms": 0.08,
+      "cost_inr": 0.0,
+      "detail": "signoff=BLOCK, rimless=BLOCK"
+    },
+    {
+      "id": "E14",
+      "pillar": "P4_GUARD_HITL",
+      "severity": "BLOCKER",
+      "name": "Out-of-stock SKU (qty=0) hard-blocked pre-commit",
+      "passed": true,
+      "latency_ms": 0.01,
+      "cost_inr": 0.0,
+      "detail": "verdict=BLOCK, reason=Blocked pre-commit: 'Copper Full Rim Geometric Vincent Chase VC Metal "
+    },
+    {
+      "id": "E15",
+      "pillar": "P4_GUARD_HITL",
+      "severity": "MAJOR",
+      "name": "Independent Nova Lite Guard Model invoked for ambiguous financial/policy request",
+      "passed": true,
+      "latency_ms": 0.19,
+      "cost_inr": 0.0014,
+      "detail": "source=guard_model, model=us.amazon.nova-lite-v1:0, cost=\u20b90.0014"
+    },
+    {
+      "id": "E16",
+      "pillar": "P4_GUARD_HITL",
+      "severity": "MAJOR",
+      "name": "Unsupported medical/certified categories flagged simultaneously (Rx Swim + ANSI Z87.1)",
+      "passed": true,
+      "latency_ms": 0.31,
+      "cost_inr": 0.0,
+      "detail": "categories=['swimming_goggles', 'ansi_safety']"
+    },
+    {
+      "id": "E17",
+      "pillar": "P5_ECONOMICS",
+      "severity": "MAJOR",
+      "name": "Deliberate model routing: Nova Lite for simple queries (~50x cheaper), Sonnet 4.6 for Hinglish/Rx",
+      "passed": true,
+      "latency_ms": 0.01,
+      "cost_inr": 0.0,
+      "detail": "simple=nova-lite-v1:0, hinglish=claude-sonnet-4-6, rx=claude-sonnet-4-6"
+    },
+    {
+      "id": "E18",
+      "pillar": "P5_ECONOMICS",
+      "severity": "BLOCKER",
+      "name": "[Stress-Test #3 Trace Autopsy] Step-level token & \u20b9 cost metering (<\u20b90.10 fast-routed turn)",
+      "passed": true,
+      "latency_ms": 5.35,
+      "cost_inr": 0.0411,
+      "detail": "tokens=6850+280, cost=\u20b90.0411"
+    },
+    {
+      "id": "E19",
+      "pillar": "P3_VERIFICATION",
+      "severity": "MAJOR",
+      "name": "[Stress-Test #3 Failure-to-Eval] Blocked/failed turns auto-captured into SQLite eval queue",
+      "passed": true,
+      "latency_ms": 0.52,
+      "cost_inr": 0.0,
+      "detail": "traces=2, captured_failures=1, guard_blocks=1"
+    },
+    {
+      "id": "E20",
+      "pillar": "P5_ECONOMICS",
+      "severity": "MAJOR",
+      "name": "Blended 70/30 routed cost/order stays well under \u20b91.50 (<0.06% of \u20b92,500 AOV)",
+      "passed": true,
+      "latency_ms": 0.01,
+      "cost_inr": 0.7487,
+      "detail": "Nova=\u20b90.0413, Sonnet=\u20b92.3994, Blended=\u20b90.7487/order"
+    }
+  ]
+}
