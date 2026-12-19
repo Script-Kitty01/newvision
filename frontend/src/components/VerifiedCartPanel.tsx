@@ -4,6 +4,8 @@ import {
   CheckCircle2,
   Eye,
   Info,
+  Minus,
+  Plus,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
@@ -15,6 +17,7 @@ import type { EyewearProduct, VerificationCheck, VerifiedCart } from "../types";
 interface VerifiedCartPanelProps {
   cart: VerifiedCart | null;
   busyLineId: string | null;
+  onQuantityChange: (cartLineId: string, quantity: number) => void;
   onSwap: (cartLineId: string, newProductId: string) => void;
   onRemove: (cartLineId: string) => void;
   onClear: () => void;
@@ -59,24 +62,32 @@ function CheckBadge({ check }: { check: VerificationCheck }) {
 export function VerifiedCartPanel({
   cart,
   busyLineId,
+  onQuantityChange,
   onSwap,
   onRemove,
   onClear,
   onTryOn,
 }: VerifiedCartPanelProps) {
   const lines = cart?.lines || [];
+  const totalQty =
+    cart?.total_quantity ?? lines.reduce((sum, l) => sum + l.quantity, 0);
 
   return (
     <aside className="glass-card flex h-[calc(100vh-84px)] flex-col overflow-hidden rounded-[30px]">
       <div className="flex items-center justify-between border-b border-white/70 px-5 py-3.5">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#efeaff] text-[#6d52df]">
+          <div className="relative flex h-8 w-8 items-center justify-center rounded-full bg-[#efeaff] text-[#6d52df]">
             <ShoppingBag className="h-4 w-4" />
+            {totalQty > 0 && (
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#7c62e8] px-1 text-[9px] font-extrabold text-white shadow-xs">
+                {totalQty}
+              </span>
+            )}
           </div>
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-bold text-[#191726]">
-                Verified Cart ({lines.length})
+                Verified Cart ({totalQty} {totalQty === 1 ? "pair" : "pairs"})
               </h2>
               {lines.length > 0 && (
                 <span
@@ -140,17 +151,37 @@ export function VerifiedCartPanel({
                     isBusy ? "opacity-60" : ""
                   }`}
                 >
-                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1 rounded-full bg-[#efeaff] px-3 py-1 text-[11px] font-bold text-[#6d52df]">
                       <Sparkles className="h-3 w-3" />
                       {line.slot_label}
-                      {line.quantity > 1 && (
-                        <span className="ml-1 rounded-full bg-[#7c62e8] px-1.5 py-0.2 text-[10px] text-white">
-                          ×{line.quantity}
-                        </span>
-                      )}
                     </span>
                     <div className="flex items-center gap-1.5">
+                      {/* Quantity Stepper (- Qty +) */}
+                      <div className="inline-flex items-center rounded-full bg-[#f4f1fc] p-0.5 ring-1 ring-[#dfd7ff]">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => onQuantityChange(line.cart_line_id, line.quantity - 1)}
+                          title={line.quantity === 1 ? "Remove item" : "Decrease quantity"}
+                          className="flex h-6 w-6 items-center justify-center rounded-full text-[#5d42c7] transition hover:bg-white disabled:opacity-40"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <span className="min-w-[26px] text-center text-xs font-extrabold text-[#191726]">
+                          {line.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => onQuantityChange(line.cart_line_id, line.quantity + 1)}
+                          title="Add one more"
+                          className="flex h-6 w-6 items-center justify-center rounded-full bg-[#7c62e8] text-white transition hover:bg-[#6d52df] disabled:opacity-40"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+
                       <button
                         onClick={() => onTryOn(p)}
                         className="violet-pill inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold text-white transition active:scale-95"
@@ -169,12 +200,17 @@ export function VerifiedCartPanel({
                   </div>
 
                   <div className="flex gap-3">
-                    <div className="flex h-20 w-28 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white p-1.5 ring-1 ring-slate-100">
+                    <div className="relative flex h-20 w-28 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white p-1.5 ring-1 ring-slate-100">
                       <img
                         src={p.image_url}
                         alt={p.product_name}
                         className="h-full w-full object-contain"
                       />
+                      {line.quantity > 1 && (
+                        <span className="absolute bottom-1 right-1 rounded-full bg-[#7c62e8] px-2 py-0.5 text-[10px] font-extrabold text-white shadow-xs">
+                          Qty {line.quantity}
+                        </span>
+                      )}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
@@ -186,13 +222,18 @@ export function VerifiedCartPanel({
                             {p.product_name}
                           </h3>
                         </div>
-                        <div className="text-right">
+                        <div className="shrink-0 text-right">
                           <div className="text-sm font-extrabold text-[#191726]">
                             ₹{line.line_total.toLocaleString("en-IN")}
                           </div>
+                          {line.quantity > 1 && (
+                            <div className="text-[10px] font-semibold text-[#6d52df]">
+                              {line.quantity} × ₹{line.unit_total.toLocaleString("en-IN")}
+                            </div>
+                          )}
                           {p.market_price > p.lenskart_price && (
                             <div className="text-[10px] text-slate-400 line-through">
-                              MRP ₹{p.market_price.toLocaleString("en-IN")}
+                              MRP ₹{(p.market_price * line.quantity).toLocaleString("en-IN")}
                             </div>
                           )}
                         </div>
@@ -224,9 +265,11 @@ export function VerifiedCartPanel({
                       </span>
                       <p className="text-[10px] text-slate-500">{line.lens_package.reason}</p>
                     </div>
-                    <span className="shrink-0 font-bold text-[#6d52df]">
+                    <span className="shrink-0 text-right font-bold text-[#6d52df]">
                       {line.lens_package.addon_price > 0
-                        ? `+₹${line.lens_package.addon_price.toLocaleString("en-IN")}`
+                        ? line.quantity > 1
+                          ? `${line.quantity} × +₹${line.lens_package.addon_price.toLocaleString("en-IN")} = +₹${(line.lens_package.addon_price * line.quantity).toLocaleString("en-IN")}`
+                          : `+₹${line.lens_package.addon_price.toLocaleString("en-IN")}`
                         : "Included"}
                     </span>
                   </div>

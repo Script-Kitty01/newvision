@@ -10,6 +10,7 @@ import {
   streamChatTurn,
   swapCartItem,
   syncSessionFaceProfile,
+  updateCartQuantity,
 } from "./api";
 import { ChatPanel } from "./components/ChatPanel";
 import { FaceFitModal } from "./components/FaceFitModal";
@@ -152,6 +153,16 @@ export default function App() {
     if (updated) setCart(updated);
   };
 
+  const handleQuantityChange = async (cartLineId: string, quantity: number) => {
+    setBusyLineId(cartLineId);
+    try {
+      const updated = await updateCartQuantity(sessionId, cartLineId, quantity);
+      setCart(updated);
+    } finally {
+      setBusyLineId(null);
+    }
+  };
+
   const handleSwap = async (cartLineId: string, newProductId: string) => {
     setBusyLineId(cartLineId);
     try {
@@ -255,7 +266,7 @@ export default function App() {
           }`}
         >
           <ShoppingBag className="h-3.5 w-3.5" />
-          Verified Cart ({cart?.lines.length || 0})
+          Verified Cart ({cart?.total_quantity ?? 0})
         </button>
       </div>
 
@@ -283,6 +294,7 @@ export default function App() {
           <VerifiedCartPanel
             cart={cart}
             busyLineId={busyLineId}
+            onQuantityChange={handleQuantityChange}
             onSwap={handleSwap}
             onRemove={handleRemove}
             onClear={handleClearCart}

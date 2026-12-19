@@ -102,6 +102,7 @@ export interface CartLine {
 export interface VerifiedCart {
   session_id: string;
   lines: CartLine[];
+  total_quantity: number;
   frame_subtotal: number;
   lens_subtotal: number;
   total_price: number;

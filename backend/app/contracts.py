@@ -130,6 +130,7 @@ class CartLine(CommerceModel):
 class VerifiedCart(CommerceModel):
     session_id: str
     lines: list[CartLine] = Field(default_factory=list)
+    total_quantity: int = Field(default=0, ge=0)
     frame_subtotal: float = 0.0
     lens_subtotal: float = 0.0
     total_price: float = 0.0
@@ -245,6 +246,12 @@ class AddCartItemRequest(CommerceModel):
     product_id: str
     slot_label: str | None = None
     quantity: int = Field(default=1, ge=1)
+
+
+class UpdateCartQuantityRequest(CommerceModel):
+    session_id: str
+    cart_line_id: str
+    quantity: int = Field(..., ge=0, le=50)
 
 
 class RemoveCartItemRequest(CommerceModel):

@@ -212,6 +212,28 @@ class CartVerifierEngine:
             return False, f"Cart line '{cart_line_id}' not found.", self.build_verified_cart(session_id)
         return True, "Item removed from cart.", self.build_verified_cart(session_id)
 
+    def update_line_quantity(
+        self, session_id: str, cart_line_id: str, quantity: int
+    ) -> tuple[bool, str, VerifiedCart]:
+        state = self.get_state(session_id)
+        target = next((l for l in state.lines if l.cart_line_id == cart_line_id), None)
+        if target is None:
+            return (
+                False,
+                f"Cart line '{cart_line_id}' not found.",
+                self.build_verified_cart(session_id),
+            )
+        if quantity <= 0:
+            return self.remove_line_item(session_id, cart_line_id)
+        return self.add_or_replace_slot(
+            session_id=session_id,
+            product_id=target.product.product_id,
+            constraints=target.constraints,
+            quantity=quantity,
+            alternatives=target.alternatives,
+            replace_line_id=target.cart_line_id,
+        )
+
     def add_direct_item(
         self,
         session_id: str,
@@ -636,6 +658,7 @@ class CartVerifierEngine:
         total_price = round(frame_sub + lens_sub, 2)
         total_market = round(sum(l.product.market_price * l.quantity for l in state.lines), 2)
         total_savings = round(max(0.0, total_market - frame_sub), 2)
+        total_quantity = sum(l.quantity for l in state.lines)
 
         cart_checks: list[VerificationCheck] = []
         if state.lines:
@@ -644,17 +667,23 @@ class CartVerifierEngine:
                     rule="all_skus_valid",
                     label="100% Grounded SKUs",
                     status="pass",
-                    detail=f"All {len(state.lines)} cart item(s) verified against live Lenskart catalog.",
+                    detail=(
+                        f"All {total_quantity} pair(s) across {len(state.lines)} SKU(s) "
+                        "verified against live Lenskart catalog."
+                    ),
                 )
             )
-            if state.budget_limit is not None:
-                if total_price <= state.budget_limit:
+            effective_budget = state.budget_limit
+            if effective_budget is None and len(state.lines) == 1:
+                effective_budget = state.lines[0].constraints.max_item_budget
+            if effective_budget is not None:
+                if total_price <= effective_budget:
                     cart_checks.append(
                         VerificationCheck(
                             rule="total_budget",
                             label="Total Budget Verified",
                             status="pass",
-                            detail=f"Cart total ₹{total_price:.0f} (frames + lenses) <= ₹{state.budget_limit:.0f} budget.",
+                            detail=f"Cart total ₹{total_price:.0f} (frames + lenses) <= ₹{effective_budget:.0f} budget.",
                         )
                     )
                 else:
@@ -663,7 +692,7 @@ class CartVerifierEngine:
                             rule="total_budget",
                             label="Over Total Budget",
                             status="fail",
-                            detail=f"Cart total ₹{total_price:.0f} exceeds ₹{state.budget_limit:.0f} by ₹{total_price - state.budget_limit:.0f}.",
+                            detail=f"Cart total ₹{total_price:.0f} exceeds ₹{effective_budget:.0f} by ₹{total_price - effective_budget:.0f}.",
                         )
                     )
 
@@ -676,6 +705,7 @@ class CartVerifierEngine:
         return VerifiedCart(
             session_id=session_id,
             lines=state.lines,
+            total_quantity=total_quantity,
             frame_subtotal=frame_sub,
             lens_subtotal=lens_sub,
             total_price=total_price,

@@ -143,6 +143,24 @@ export async function addCartItem(
   return res.json();
 }
 
+export async function updateCartQuantity(
+  sessionId: string,
+  cartLineId: string,
+  quantity: number
+): Promise<VerifiedCart> {
+  const res = await fetch(`${API_BASE}/api/cart/quantity`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      session_id: sessionId,
+      cart_line_id: cartLineId,
+      quantity,
+    }),
+  });
+  if (!res.ok) throw new Error("Failed to update item quantity");
+  return res.json();
+}
+
 export async function swapCartItem(
   sessionId: string,
   cartLineId: string,

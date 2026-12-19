@@ -33,6 +33,7 @@ from .contracts import (
     SearchCatalogInput,
     SearchCatalogResult,
     SwapCartItemRequest,
+    UpdateCartQuantityRequest,
     VerifiedCart,
 )
 from .eyewear_rules import build_face_fit_profile
@@ -212,6 +213,16 @@ def get_cart(session_id: str) -> VerifiedCart:
 def add_cart_item(req: AddCartItemRequest) -> VerifiedCart:
     ok, msg, cart = cart_engine.add_direct_item(
         req.session_id, req.product_id, req.slot_label, req.quantity
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return cart
+
+
+@app.post("/api/cart/quantity", response_model=VerifiedCart)
+def update_cart_quantity(req: UpdateCartQuantityRequest) -> VerifiedCart:
+    ok, msg, cart = cart_engine.update_line_quantity(
+        req.session_id, req.cart_line_id, req.quantity
     )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
