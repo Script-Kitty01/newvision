@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
-import { MessageSquare, ShoppingBag } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { CheckCircle2, MessageSquare, ShoppingBag } from "lucide-react";
 import {
+  addCartItem,
   applyCustomerProfile,
   clearCart,
   fetchHealth,
@@ -45,6 +46,8 @@ export default function App() {
   const [liveStatus, setLiveStatus] = useState("");
   const [liveTrace, setLiveTrace] = useState<TraceStep[]>([]);
   const [busyLineId, setBusyLineId] = useState<string | null>(null);
+  const [addingProductId, setAddingProductId] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const [faceModalOpen, setFaceModalOpen] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
@@ -169,6 +172,53 @@ export default function App() {
     }
   };
 
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => {
+      setToastMsg((cur) => (cur === msg ? null : cur));
+    }, 2800);
+  }, []);
+
+  const quickAddTarget = useMemo<EyewearProduct | null>(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const cands = messages[i].candidates;
+      if (cands && cands.length > 0) {
+        const inCartIds = new Set((cart?.lines || []).map((l) => l.product.product_id));
+        const nextUnadded = cands.find((c) => !inCartIds.has(c.product_id));
+        return nextUnadded || cands[0];
+      }
+    }
+    return null;
+  }, [messages, cart]);
+
+  const handleAddToCart = useCallback(
+    async (product: EyewearProduct) => {
+      setAddingProductId(product.product_id);
+      try {
+        const updated = await addCartItem(sessionId, product.product_id);
+        setCart(updated);
+        showToast(`Added ${product.brand_name} ${product.frame_shape} to Verified Cart ✓`);
+      } finally {
+        setAddingProductId(null);
+      }
+    },
+    [sessionId, showToast]
+  );
+
+  // Global Ctrl+Enter / Cmd+Enter shortcut to add recommended frame directly to cart
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        if (quickAddTarget && !addingProductId && !isLoading) {
+          e.preventDefault();
+          void handleAddToCart(quickAddTarget);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [quickAddTarget, addingProductId, isLoading, handleAddToCart]);
+
   const handleClearCart = async () => {
     const updated = await clearCart(sessionId).catch(() => null);
     if (updated) setCart(updated);
@@ -214,11 +264,15 @@ export default function App() {
         <div className={`lg:col-span-7 ${mobileTab === "cart" ? "hidden lg:block" : "block"}`}>
           <ChatPanel
             messages={messages}
+            cart={cart}
             isLoading={isLoading}
+            addingProductId={addingProductId}
+            quickAddTarget={quickAddTarget}
             liveStatus={liveStatus}
             liveTrace={liveTrace}
             faceProfile={faceProfile}
             onSend={handleSend}
+            onAddToCart={handleAddToCart}
             onOpenFaceScan={() => setFaceModalOpen(true)}
             onOpenVoice={() => setVoiceModalOpen(true)}
           />
@@ -255,6 +309,13 @@ export default function App() {
         onClose={() => setTryOnProduct(null)}
         onRequestSelfie={() => setFaceModalOpen(true)}
       />
+
+      {toastMsg && (
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-full bg-[#191726] px-4 py-2.5 text-xs font-semibold text-white shadow-xl">
+          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+          {toastMsg}
+        </div>
+      )}
     </div>
   );
 }

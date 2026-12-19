@@ -22,6 +22,7 @@ from .cart_verifier import CartVerifierEngine
 from .catalog import CatalogEngine
 from .config import settings
 from .contracts import (
+    AddCartItemRequest,
     CatalogCapabilities,
     ChatRequest,
     ChatResponse,
@@ -205,6 +206,16 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
 @app.get("/api/cart/{session_id}", response_model=VerifiedCart)
 def get_cart(session_id: str) -> VerifiedCart:
     return cart_engine.build_verified_cart(session_id)
+
+
+@app.post("/api/cart/add", response_model=VerifiedCart)
+def add_cart_item(req: AddCartItemRequest) -> VerifiedCart:
+    ok, msg, cart = cart_engine.add_direct_item(
+        req.session_id, req.product_id, req.slot_label, req.quantity
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return cart
 
 
 @app.post("/api/cart/swap", response_model=VerifiedCart)

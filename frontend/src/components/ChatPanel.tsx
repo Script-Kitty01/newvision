@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Camera,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -13,17 +14,28 @@ import {
   Plus,
   Send,
   ShieldCheck,
+  ShoppingCart,
   Sparkles,
 } from "lucide-react";
-import type { ChatMessage, FaceFitProfile, TraceStep } from "../types";
+import type {
+  ChatMessage,
+  EyewearProduct,
+  FaceFitProfile,
+  TraceStep,
+  VerifiedCart,
+} from "../types";
 
 interface ChatPanelProps {
   messages: ChatMessage[];
+  cart: VerifiedCart | null;
   isLoading: boolean;
+  addingProductId: string | null;
+  quickAddTarget: EyewearProduct | null;
   liveStatus: string;
   liveTrace: TraceStep[];
   faceProfile: FaceFitProfile | null;
   onSend: (text: string, viaVoice?: boolean) => void;
+  onAddToCart: (product: EyewearProduct) => void;
   onOpenFaceScan: () => void;
   onOpenVoice: () => void;
 }
@@ -60,42 +72,88 @@ const DISCOVER_CARDS = [
   },
 ];
 
+function formatInline(text: string) {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((seg, j) => {
+    if (seg.startsWith("**") && seg.endsWith("**")) {
+      return (
+        <strong key={j} className="font-bold text-[#191726]">
+          {seg.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (seg.startsWith("`") && seg.endsWith("`")) {
+      return (
+        <code
+          key={j}
+          className="rounded-md bg-[#f2eeff] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#6d52df]"
+        >
+          {seg.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={j}>{seg}</span>;
+  });
+}
+
 function renderFormattedText(text: string) {
   const lines = text.split("\n");
   return (
     <div className="space-y-1.5 text-[13.5px] leading-relaxed text-[#2a273b]">
       {lines.map((line, i) => {
-        if (!line.trim()) return <div key={i} className="h-1" />;
-        const formatted = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((seg, j) => {
-          if (seg.startsWith("**") && seg.endsWith("**")) {
+        const trimmed = line.trim();
+        if (!trimmed) return <div key={i} className="h-1" />;
+        if (/^[-*_]{3,}$/.test(trimmed)) {
+          return <hr key={i} className="my-2 border-slate-200/80" />;
+        }
+        // Skip markdown table separator rows like |---|---|
+        if (/^\|[\s:-]+\|/.test(trimmed)) return null;
+        // Render markdown table rows cleanly as sleek key/value rows
+        if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+          const cells = trimmed
+            .slice(1, -1)
+            .split("|")
+            .map((c) => c.trim());
+          if (cells.length >= 2) {
             return (
-              <strong key={j} className="font-bold text-[#191726]">
-                {seg.slice(2, -2)}
-              </strong>
-            );
-          }
-          if (seg.startsWith("`") && seg.endsWith("`")) {
-            return (
-              <code
-                key={j}
-                className="rounded-md bg-[#f2eeff] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#6d52df]"
+              <div
+                key={i}
+                className="flex items-baseline justify-between gap-3 rounded-xl bg-[#f8f6ff] px-3 py-1.5 text-xs"
               >
-                {seg.slice(1, -1)}
-              </code>
+                <span className="font-semibold text-[#5a4b8c]">{formatInline(cells[0])}</span>
+                <span className="text-right font-medium text-[#191726]">
+                  {formatInline(cells.slice(1).join(" · "))}
+                </span>
+              </div>
             );
           }
-          return <span key={j}>{seg}</span>;
-        });
-
-        if (line.trim().startsWith("- ") || line.trim().startsWith("• ")) {
+        }
+        if (/^#{1,3}\s+/.test(trimmed)) {
+          const heading = trimmed.replace(/^#{1,3}\s+/, "");
           return (
-            <div key={i} className="flex gap-2 pl-1">
-              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#8b72ee]" />
-              <div>{formatted}</div>
+            <h4 key={i} className="pt-1 text-sm font-extrabold text-[#191726]">
+              {formatInline(heading)}
+            </h4>
+          );
+        }
+        if (trimmed.startsWith("> ")) {
+          return (
+            <div
+              key={i}
+              className="rounded-xl border-l-3 border-[#8b72ee] bg-[#f7f4ff] px-3 py-2 text-xs text-[#3f375c]"
+            >
+              {formatInline(trimmed.slice(2))}
             </div>
           );
         }
-        return <p key={i}>{formatted}</p>;
+        if (trimmed.startsWith("- ") || trimmed.startsWith("• ")) {
+          return (
+            <div key={i} className="flex gap-2 pl-1">
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#8b72ee]" />
+              <div>{formatInline(trimmed.slice(2))}</div>
+            </div>
+          );
+        }
+        return <p key={i}>{formatInline(line)}</p>;
       })}
     </div>
   );
@@ -193,11 +251,15 @@ function TraceDrawer({
 
 export function ChatPanel({
   messages,
+  cart,
   isLoading,
+  addingProductId,
+  quickAddTarget,
   liveStatus,
   liveTrace,
   faceProfile,
   onSend,
+  onAddToCart,
   onOpenFaceScan,
   onOpenVoice,
 }: ChatPanelProps) {
@@ -205,6 +267,11 @@ export function ChatPanel({
   const [activeTopic, setActiveTopic] = useState<(typeof TOPICS)[number]>("All");
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const cartQtyByProductId = new Map<string, number>();
+  for (const line of cart?.lines || []) {
+    cartQtyByProductId.set(line.product.product_id, line.quantity);
+  }
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -386,6 +453,65 @@ export function ChatPanel({
                 ) : (
                   <>
                     {renderFormattedText(m.content)}
+
+                    {/* Recommended frames quick Add-to-Cart strip inside the reply */}
+                    {m.candidates && m.candidates.length > 0 && (
+                      <div className="mt-3 space-y-2 border-t border-[#efeaff] pt-3">
+                        <p className="text-[11px] font-bold uppercase tracking-wide text-[#6d52df]">
+                          Quick Add to Verified Cart
+                        </p>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {m.candidates.slice(0, 4).map((cand) => {
+                            const qtyInCart = cartQtyByProductId.get(cand.product_id) || 0;
+                            const isAdding = addingProductId === cand.product_id;
+                            return (
+                              <div
+                                key={cand.product_id}
+                                className="flex items-center gap-2.5 rounded-2xl bg-[#f8f6ff] p-2 ring-1 ring-[#ece7ff]"
+                              >
+                                <img
+                                  src={cand.image_url}
+                                  alt={cand.product_name}
+                                  className="h-10 w-14 shrink-0 rounded-lg bg-white object-contain p-0.5"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-[11px] font-bold text-[#191726]">
+                                    {cand.brand_name} · {cand.frame_shape}
+                                  </p>
+                                  <p className="truncate text-[10px] text-slate-500">
+                                    {cand.frame_type} · {cand.normalized_color} · ₹
+                                    {cand.lenskart_price.toLocaleString("en-IN")}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={isAdding}
+                                  onClick={() => onAddToCart(cand)}
+                                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[10px] font-bold transition active:scale-95 ${
+                                    qtyInCart > 0
+                                      ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                                      : "violet-pill text-white"
+                                  }`}
+                                >
+                                  {qtyInCart > 0 ? (
+                                    <>
+                                      <Check className="h-3 w-3" />
+                                      In Cart ({qtyInCart}) +1
+                                    </>
+                                  ) : (
+                                    <>
+                                      <ShoppingCart className="h-3 w-3" />
+                                      Add
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     {m.tradeoffs && m.tradeoffs.length > 0 && (
                       <div className="mt-3 flex flex-wrap gap-1.5">
                         {m.tradeoffs.map((t, idx) => (
@@ -440,6 +566,47 @@ export function ChatPanel({
         )}
         <div ref={endRef} />
       </div>
+
+      {/* Persistent Add-to-Cart Quick Bar right under the chat (click or Ctrl+Enter) */}
+      {quickAddTarget && (
+        <div className="mx-3.5 mb-1 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#dfd7ff] bg-white/90 px-3.5 py-2 shadow-xs">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <img
+              src={quickAddTarget.image_url}
+              alt={quickAddTarget.product_name}
+              className="h-9 w-12 shrink-0 rounded-lg bg-white object-contain p-0.5 ring-1 ring-slate-100"
+            />
+            <div className="min-w-0">
+              <p className="truncate text-xs font-bold text-[#191726]">
+                {quickAddTarget.brand_name} · {quickAddTarget.frame_shape} ({quickAddTarget.normalized_color})
+              </p>
+              <p className="text-[11px] text-slate-500">
+                ₹{quickAddTarget.lenskart_price.toLocaleString("en-IN")} · Press{" "}
+                <kbd className="rounded bg-[#f1ecff] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#6d52df]">
+                  Ctrl+Enter
+                </kbd>{" "}
+                to add instantly
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={addingProductId === quickAddTarget.product_id}
+            onClick={() => onAddToCart(quickAddTarget)}
+            className="violet-pill inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold text-white transition active:scale-95 disabled:opacity-50"
+          >
+            <ShoppingCart className="h-3.5 w-3.5" />
+            {addingProductId === quickAddTarget.product_id
+              ? "Adding..."
+              : cartQtyByProductId.has(quickAddTarget.product_id)
+                ? "Add Another to Cart"
+                : "Add to Cart"}
+            <span className="ml-1 hidden rounded-full bg-white/20 px-1.5 py-0.5 font-mono text-[10px] sm:inline">
+              Ctrl+↵
+            </span>
+          </button>
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="p-3.5 pt-2">
         <div className="flex items-center gap-2">

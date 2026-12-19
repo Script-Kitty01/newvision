@@ -212,6 +212,62 @@ class CartVerifierEngine:
             return False, f"Cart line '{cart_line_id}' not found.", self.build_verified_cart(session_id)
         return True, "Item removed from cart.", self.build_verified_cart(session_id)
 
+    def add_direct_item(
+        self,
+        session_id: str,
+        product_id: str,
+        slot_label: str | None = None,
+        quantity: int = 1,
+    ) -> tuple[bool, str, VerifiedCart]:
+        """Add a catalog SKU directly from UI button or Ctrl+Enter shortcut."""
+        state = self.get_state(session_id)
+        product = self.catalog.get_product(product_id)
+        if product is None:
+            return (
+                False,
+                f"Rejected unknown SKU '{product_id}': not found in catalog.",
+                self.build_verified_cart(session_id),
+            )
+
+        # If this exact SKU is already in the cart, increment its quantity cleanly
+        existing = next(
+            (l for l in state.lines if l.product.product_id == product_id), None
+        )
+        if existing is not None:
+            new_qty = existing.quantity + quantity
+            return self.add_or_replace_slot(
+                session_id=session_id,
+                product_id=product_id,
+                constraints=existing.constraints,
+                quantity=new_qty,
+                alternatives=existing.alternatives,
+                replace_line_id=existing.cart_line_id,
+            )
+
+        # Otherwise append as a new verified cart line with unique slot label
+        base_label = slot_label or (
+            f"{product.normalized_color} {product.frame_shape} "
+            + ("Sunglasses" if product.classification == "sunglasses" else "Eyeglasses")
+        )
+        existing_labels = {l.slot_label.lower() for l in state.lines}
+        final_label = base_label
+        suffix = 2
+        while final_label.lower() in existing_labels:
+            final_label = f"{base_label} #{suffix}"
+            suffix += 1
+
+        constraints = CartConstraints(
+            slot_label=final_label,
+            classification=product.classification,
+            max_total_budget=state.budget_limit,
+        )
+        return self.add_or_replace_slot(
+            session_id=session_id,
+            product_id=product_id,
+            constraints=constraints,
+            quantity=quantity,
+        )
+
     def auto_repair_budget(self, session_id: str) -> tuple[bool, list[str]]:
         """If total landed cost (frames + lens packages) exceeds budget_limit,
         deterministically try swapping to cheaper verified catalog matches."""

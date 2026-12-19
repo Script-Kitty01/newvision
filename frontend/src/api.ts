@@ -124,6 +124,25 @@ export async function streamChatTurn(
   return finalResult;
 }
 
+export async function addCartItem(
+  sessionId: string,
+  productId: string,
+  slotLabel?: string
+): Promise<VerifiedCart> {
+  const res = await fetch(`${API_BASE}/api/cart/add`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      session_id: sessionId,
+      product_id: productId,
+      slot_label: slotLabel,
+      quantity: 1,
+    }),
+  });
+  if (!res.ok) throw new Error("Failed to add item to cart");
+  return res.json();
+}
+
 export async function swapCartItem(
   sessionId: string,
   cartLineId: string,

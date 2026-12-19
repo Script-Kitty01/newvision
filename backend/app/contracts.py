@@ -240,6 +240,13 @@ class SwapCartItemRequest(CommerceModel):
     new_product_id: str
 
 
+class AddCartItemRequest(CommerceModel):
+    session_id: str
+    product_id: str
+    slot_label: str | None = None
+    quantity: int = Field(default=1, ge=1)
+
+
 class RemoveCartItemRequest(CommerceModel):
     session_id: str
     cart_line_id: str

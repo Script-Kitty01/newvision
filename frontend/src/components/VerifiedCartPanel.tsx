@@ -144,6 +144,11 @@ export function VerifiedCartPanel({
                     <span className="inline-flex items-center gap-1 rounded-full bg-[#efeaff] px-3 py-1 text-[11px] font-bold text-[#6d52df]">
                       <Sparkles className="h-3 w-3" />
                       {line.slot_label}
+                      {line.quantity > 1 && (
+                        <span className="ml-1 rounded-full bg-[#7c62e8] px-1.5 py-0.2 text-[10px] text-white">
+                          ×{line.quantity}
+                        </span>
+                      )}
                     </span>
                     <div className="flex items-center gap-1.5">
                       <button
