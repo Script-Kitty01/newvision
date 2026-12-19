@@ -1,20 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Activity,
-  AlertTriangle,
   ArrowRight,
   Camera,
   Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Eye,
   MessageSquareText,
   Mic,
   Play,
   Plus,
   Send,
-  ShieldCheck,
   ShoppingCart,
   Sparkles,
   Star,
@@ -75,93 +69,6 @@ const DISCOVER_CARDS = [
   },
 ];
 
-function formatInline(text: string) {
-  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((seg, j) => {
-    if (seg.startsWith("**") && seg.endsWith("**")) {
-      return (
-        <strong key={j} className="font-bold text-[#191726]">
-          {seg.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (seg.startsWith("`") && seg.endsWith("`")) {
-      return (
-        <code
-          key={j}
-          className="rounded-md bg-[#f2eeff] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#6d52df]"
-        >
-          {seg.slice(1, -1)}
-        </code>
-      );
-    }
-    return <span key={j}>{seg}</span>;
-  });
-}
-
-function renderFormattedText(text: string) {
-  const lines = text.split("\n");
-  return (
-    <div className="space-y-1.5 text-[13.5px] leading-relaxed text-[#2a273b]">
-      {lines.map((line, i) => {
-        const trimmed = line.trim();
-        if (!trimmed) return <div key={i} className="h-1" />;
-        if (/^[-*_]{3,}$/.test(trimmed)) {
-          return <hr key={i} className="my-2 border-slate-200/80" />;
-        }
-        // Skip markdown table separator rows like |---|---|
-        if (/^\|[\s:-]+\|/.test(trimmed)) return null;
-        // Render markdown table rows cleanly as sleek key/value rows
-        if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
-          const cells = trimmed
-            .slice(1, -1)
-            .split("|")
-            .map((c) => c.trim());
-          if (cells.length >= 2) {
-            return (
-              <div
-                key={i}
-                className="flex items-baseline justify-between gap-3 rounded-xl bg-[#f8f6ff] px-3 py-1.5 text-xs"
-              >
-                <span className="font-semibold text-[#5a4b8c]">{formatInline(cells[0])}</span>
-                <span className="text-right font-medium text-[#191726]">
-                  {formatInline(cells.slice(1).join(" · "))}
-                </span>
-              </div>
-            );
-          }
-        }
-        if (/^#{1,3}\s+/.test(trimmed)) {
-          const heading = trimmed.replace(/^#{1,3}\s+/, "");
-          return (
-            <h4 key={i} className="pt-1 text-sm font-extrabold text-[#191726]">
-              {formatInline(heading)}
-            </h4>
-          );
-        }
-        if (trimmed.startsWith("> ")) {
-          return (
-            <div
-              key={i}
-              className="rounded-xl border-l-3 border-[#8b72ee] bg-[#f7f4ff] px-3 py-2 text-xs text-[#3f375c]"
-            >
-              {formatInline(trimmed.slice(2))}
-            </div>
-          );
-        }
-        if (trimmed.startsWith("- ") || trimmed.startsWith("• ")) {
-          return (
-            <div key={i} className="flex gap-2 pl-1">
-              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#8b72ee]" />
-              <div>{formatInline(trimmed.slice(2))}</div>
-            </div>
-          );
-        }
-        return <p key={i}>{formatInline(line)}</p>;
-      })}
-    </div>
-  );
-}
-
 function VoiceWaveformPill({ durationSec }: { durationSec: number }) {
   const bars = [4, 10, 16, 8, 18, 12, 20, 9, 15, 22, 14, 10, 18, 7, 13, 19, 11, 6, 14, 9, 5];
   return (
@@ -181,73 +88,6 @@ function VoiceWaveformPill({ durationSec }: { durationSec: number }) {
       <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/15">
         <Play className="h-3 w-3 fill-white text-white" />
       </span>
-    </div>
-  );
-}
-
-function TraceDrawer({
-  trace,
-  latencyMs,
-  groundingVerified,
-}: {
-  trace: TraceStep[];
-  latencyMs?: number;
-  groundingVerified?: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  if (!trace.length) return null;
-
-  return (
-    <div className="mt-3 rounded-2xl border border-[#ece7ff] bg-[#f8f6ff]/90">
-      <button
-        onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center justify-between px-3 py-2 text-[11px] font-semibold text-[#5a4b8c] hover:text-[#191726]"
-      >
-        <span className="flex flex-wrap items-center gap-1.5">
-          <Activity className="h-3.5 w-3.5 text-[#7c62e8]" />
-          <span>Agent Trace ({trace.length})</span>
-          {latencyMs !== undefined && (
-            <span className="rounded-full bg-white px-2 py-0.5 text-[10px] text-slate-500">
-              {(latencyMs / 1000).toFixed(1)}s
-            </span>
-          )}
-          {groundingVerified && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-              <ShieldCheck className="h-3 w-3" />
-              0 Hallucinated SKUs
-            </span>
-          )}
-        </span>
-        {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-      </button>
-
-      {open && (
-        <div className="space-y-1.5 border-t border-[#ece7ff] px-3 py-2.5">
-          {trace.map((step, idx) => (
-            <div
-              key={idx}
-              className="flex items-start gap-2 rounded-xl bg-white px-2.5 py-2 text-[11px] shadow-2xs"
-            >
-              {step.status === "ok" ? (
-                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-              ) : (
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[#191726]">{step.title}</span>
-                  {step.duration_ms > 0 && (
-                    <span className="font-mono text-[10px] text-slate-400">
-                      {step.duration_ms}ms
-                    </span>
-                  )}
-                </div>
-                <p className="mt-0.5 break-words text-[11px] text-slate-500">{step.detail}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -274,9 +114,8 @@ function AssistantVisualCard({
   const [selectedId, setSelectedId] = useState<string>(
     candidates[0]?.product_id || ""
   );
-  const [showFullNotes, setShowFullNotes] = useState(false);
 
-  // Build concise 1–2 line headline from the assistant's reply (strip tables/markdown bloat)
+  // Build concise 1-line headline from the assistant's reply (no tables/breakdown clutter)
   const cleanSummary = message.content
     .split("\n")
     .map((l) => l.trim())
@@ -287,16 +126,18 @@ function AssistantVisualCard({
         !l.startsWith("---") &&
         !/^#{1,3}\s+/.test(l)
     )
-    .slice(0, 2)
+    .slice(0, 1)
     .join(" ")
     .replace(/\*\*/g, "")
     .replace(/^[-•>]\s*/, "");
 
-  // Plain text reply when no product candidates were returned
+  // Plain short bubble only when no product candidates were returned
   if (candidates.length === 0) {
     return (
       <div className="rounded-[24px] bg-white/95 px-4 py-3 text-[#191726] shadow-sm ring-1 ring-white">
-        {renderFormattedText(message.content)}
+        <p className="text-[13.5px] leading-relaxed text-[#2a273b]">
+          {cleanSummary || "Let me know your preferred style, shape, or budget and I'll find matching frames."}
+        </p>
         {message.tradeoffs && message.tradeoffs.length > 0 && (
           <div className="mt-3 flex flex-wrap gap-1.5">
             {message.tradeoffs.map((t, idx) => (
@@ -311,11 +152,6 @@ function AssistantVisualCard({
             ))}
           </div>
         )}
-        <TraceDrawer
-          trace={message.trace || []}
-          latencyMs={message.latencyMs}
-          groundingVerified={message.groundingVerified}
-        />
       </div>
     );
   }
@@ -458,37 +294,6 @@ function AssistantVisualCard({
                 ↳ {t}
               </button>
             ))}
-          </div>
-        )}
-
-        {/* Collapsible Full Agent Notes & Trace */}
-        <div className="mt-3 flex items-center justify-between text-[10px] text-white/70">
-          <button
-            type="button"
-            onClick={() => setShowFullNotes((s) => !s)}
-            className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 font-semibold hover:bg-white/20 hover:text-white"
-          >
-            <Activity className="h-3 w-3" />
-            {showFullNotes ? "Hide Agent Notes & Trace" : `Agent Notes & Trace (${message.trace?.length || 0})`}
-            {showFullNotes ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-          </button>
-          {message.groundingVerified && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/20 px-2 py-0.5 font-semibold text-emerald-200">
-              <ShieldCheck className="h-3 w-3" />
-              0 Hallucinated SKUs
-              {message.latencyMs !== undefined && ` · ${(message.latencyMs / 1000).toFixed(1)}s`}
-            </span>
-          )}
-        </div>
-
-        {showFullNotes && (
-          <div className="mt-2.5 rounded-2xl bg-white/95 p-3 text-[#191726]">
-            {renderFormattedText(message.content)}
-            <TraceDrawer
-              trace={message.trace || []}
-              latencyMs={message.latencyMs}
-              groundingVerified={message.groundingVerified}
-            />
           </div>
         )}
       </div>
@@ -768,20 +573,11 @@ export function ChatPanel({
             <div className="violet-pill flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white">
               <Sparkles className="h-4 w-4 animate-pulse" />
             </div>
-            <div className="w-full max-w-[85%] rounded-[24px] bg-white/90 p-4 shadow-sm">
+            <div className="rounded-[24px] bg-white/90 px-4 py-3 shadow-sm">
               <div className="flex items-center gap-2 text-xs font-bold text-[#6d52df]">
                 <span className="inline-block h-2 w-2 animate-ping rounded-full bg-[#7c62e8]" />
-                {liveStatus || "Planning catalog search & verifying cart..."}
+                {liveStatus || "Finding your best matching frames..."}
               </div>
-              {liveTrace.length > 0 && (
-                <div className="mt-2 space-y-1">
-                  {liveTrace.map((s, i) => (
-                    <div key={i} className="text-[11px] text-slate-600">
-                      • <span className="font-semibold">{s.title}:</span> {s.detail}
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           </div>
         )}

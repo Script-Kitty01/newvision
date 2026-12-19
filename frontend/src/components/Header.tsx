@@ -51,12 +51,12 @@ export function Header({
               {health ? (
                 <>
                   <span className="font-semibold text-[#6d52df]">
-                    {health.products_indexed.toLocaleString()} real frames
+                    {health.products_indexed.toLocaleString()} curated frames
                   </span>{" "}
-                  · {health.purchases_indexed.toLocaleString()} fit records · AWS Bedrock
+                  · AI Eyewear Stylist
                 </>
               ) : (
-                "Connecting to AWS Bedrock & catalog..."
+                "Loading eyewear catalog..."
               )}
             </p>
           </div>
