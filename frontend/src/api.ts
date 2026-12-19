@@ -170,3 +170,22 @@ export async function clearCart(sessionId: string): Promise<VerifiedCart> {
 export function getProxiedImageUrl(imageUrl: string): string {
   return `${API_BASE}/api/image-proxy?url=${encodeURIComponent(imageUrl)}`;
 }
+
+export async function transcribeVoiceAudio(
+  pcmBuffer: ArrayBuffer,
+  sampleRate = 16000
+): Promise<{ transcript: string; duration_ms: number; engine: string }> {
+  const res = await fetch(
+    `${API_BASE}/api/voice/transcribe?sample_rate=${sampleRate}&language_code=en-IN`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: pcmBuffer,
+    }
+  );
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(errText || `Transcription failed (${res.status})`);
+  }
+  return res.json();
+}

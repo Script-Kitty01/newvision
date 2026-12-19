@@ -12,7 +12,7 @@ from typing import AsyncGenerator
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -37,6 +37,7 @@ from .contracts import (
 from .eyewear_rules import build_face_fit_profile
 from .llm_bedrock import BedrockClient
 from .vision import analyze_face_fit
+from .voice import transcribe_pcm_audio
 
 logging.basicConfig(
     level=logging.INFO,
@@ -148,6 +149,33 @@ def update_session_face_profile(
     session_id: str, profile: FaceFitProfile | None = None
 ) -> VerifiedCart:
     return cart_engine.set_face_profile(session_id, profile)
+
+
+@app.post("/api/voice/transcribe")
+async def voice_transcribe(
+    request: Request,
+    sample_rate: int = Query(default=16000, ge=8000, le=48000),
+    language_code: str = Query(default="en-IN"),
+) -> dict[str, object]:
+    raw_audio = await request.body()
+    if not raw_audio:
+        raise HTTPException(status_code=400, detail="Empty audio payload")
+    if len(raw_audio) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Audio clip too long (max 8MB)")
+    try:
+        transcript, duration_ms = await transcribe_pcm_audio(
+            raw_audio,
+            sample_rate_hz=sample_rate,
+            language_code=language_code,
+        )
+    except Exception as exc:
+        logger.exception("Amazon Transcribe Streaming failed")
+        raise HTTPException(status_code=502, detail=f"Transcription error: {exc}") from exc
+    return {
+        "transcript": transcript,
+        "duration_ms": duration_ms,
+        "engine": "amazon-transcribe-streaming",
+    }
 
 
 @app.post("/api/chat", response_model=ChatResponse)

@@ -20,7 +20,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     DATA_CACHE_DIR=/tmp/visionhack_data
 
 COPY backend/requirements.txt ./backend/requirements.txt
-RUN pip install --no-cache-dir -r backend/requirements.txt
+RUN pip install --no-cache-dir -r backend/requirements.txt && \
+    pip install --no-cache-dir --no-deps amazon-transcribe==0.6.4
 
 COPY backend/ ./backend/
 COPY --from=frontend-build /app/frontend/dist ./frontend/dist
