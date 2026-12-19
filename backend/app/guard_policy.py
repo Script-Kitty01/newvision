@@ -509,7 +509,7 @@ def evaluate_precommit_write_policy(
 
         m = extract_rx_metrics(rx=prescription)
         if product.frame_type == "Rimless" and (
-            m["max_meridian"] >= 4.0 or m["max_hyperopia"] >= 3.0
+            m["max_meridian"] >= 4.0 or m.get("max_plus_sph", 0.0) >= 3.0
         ):
             return GuardDecision(
                 verdict="BLOCK",
