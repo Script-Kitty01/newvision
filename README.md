@@ -2,6 +2,7 @@
 
 > ### 🚀 Live Deployment: [https://d1to71w87z5ozu.cloudfront.net/](https://d1to71w87z5ozu.cloudfront.net/)
 > **🎬 Demo Video (Loom):** [https://www.loom.com/share/616d107a30754a77ada23a8be0b53ab6](https://www.loom.com/share/616d107a30754a77ada23a8be0b53ab6)
+> GitLab: git@gitlab-visionhack.lenskart.com:bushraaamira06/visionhack.git
 
 A Rufus-style eyewear shopping agent deployed live on **AWS** (EC2 / CloudFront + Private S3) using **Amazon Bedrock** (`Amazon Nova Lite` + `Claude Sonnet 4.6` deliberate routing, `Amazon Titan Embed Text v2`), **Amazon Transcribe Streaming**, **SQLite FTS5 + Persistent Context Store**, and **MediaPipe Face Landmarker**.
 
