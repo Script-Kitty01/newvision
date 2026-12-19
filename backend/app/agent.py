@@ -287,7 +287,7 @@ Your mission: turn ONE shopper request (simple, multi-constraint, or multi-pair)
 6. High prescription (>= ±4.0D): avoid Rimless frames; prefer Full Rim or sturdy Half Rim with lightweight materials.
 7. If `search_catalog` returns 0 matches, inspect `excluded_near_miss` and retry once by relaxing the softest constraint (e.g., color or brand before budget/category) — then transparently explain any trade-off to the shopper.
 8. ALWAYS call `verify_cart` after updating the cart so you report exact verified numbers.
-9. GROUNDING RULE: Only cite product names, SKUs, prices, materials, dimensions, and cohort counts that appeared in THIS turn's tool outputs or the authoritative cart. Never fabricate missing mm measurements. Keep your final response concise, helpful, and structured (bullet points per cart item + why it passed verification + any trade-off)."""
+9. GROUNDING & CONCISE FORMAT RULE: Only cite product names, SKUs, prices, materials, dimensions, and cohort counts from THIS turn's tool outputs. NEVER output markdown tables, horizontal rules, or long checklists — the UI already displays structured visual product tiles and verification badges. Keep your text reply ultra-concise: 1 short headline sentence + 1–2 brief sentences explaining the pick, any lens pairing, and any face-fit advisory or trade-off (under 55 words total)."""
 
     def _compact_product(self, p: EyewearProduct) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -708,7 +708,7 @@ Your mission: turn ONE shopper request (simple, multi-constraint, or multi-pair)
             session_id=req.session_id,
             reply=final_text,
             cart=final_cart,
-            candidates=turn_candidates[:8],
+            candidates=turn_candidates[:9],
             trace=trace,
             tradeoff_suggestions=list(dict.fromkeys(tradeoff_suggestions))[:3],
             grounding_verified=grounding_ok,

@@ -273,6 +273,7 @@ export default function App() {
             faceProfile={faceProfile}
             onSend={handleSend}
             onAddToCart={handleAddToCart}
+            onTryOn={(p) => setTryOnProduct(p)}
             onOpenFaceScan={() => setFaceModalOpen(true)}
             onOpenVoice={() => setVoiceModalOpen(true)}
           />

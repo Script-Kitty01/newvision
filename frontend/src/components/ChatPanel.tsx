@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Eye,
   MessageSquareText,
   Mic,
   Play,
@@ -16,6 +17,7 @@ import {
   ShieldCheck,
   ShoppingCart,
   Sparkles,
+  Star,
 } from "lucide-react";
 import type {
   ChatMessage,
@@ -36,6 +38,7 @@ interface ChatPanelProps {
   faceProfile: FaceFitProfile | null;
   onSend: (text: string, viaVoice?: boolean) => void;
   onAddToCart: (product: EyewearProduct) => void;
+  onTryOn: (product: EyewearProduct) => void;
   onOpenFaceScan: () => void;
   onOpenVoice: () => void;
 }
@@ -249,6 +252,289 @@ function TraceDrawer({
   );
 }
 
+function AssistantVisualCard({
+  message,
+  cartQtyByProductId,
+  addingProductId,
+  onAddToCart,
+  onTryOn,
+  onSend,
+  isLoading,
+}: {
+  message: ChatMessage;
+  cartQtyByProductId: Map<string, number>;
+  addingProductId: string | null;
+  onAddToCart: (product: EyewearProduct) => void;
+  onTryOn: (product: EyewearProduct) => void;
+  onSend: (text: string, viaVoice?: boolean) => void;
+  isLoading: boolean;
+}) {
+  const candidates = message.candidates || [];
+  const [tab, setTab] = useState<"all" | "value" | "cart">("all");
+  const [selectedId, setSelectedId] = useState<string>(
+    candidates[0]?.product_id || ""
+  );
+  const [showFullNotes, setShowFullNotes] = useState(false);
+
+  // Build concise 1–2 line headline from the assistant's reply (strip tables/markdown bloat)
+  const cleanSummary = message.content
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(
+      (l) =>
+        l &&
+        !l.startsWith("|") &&
+        !l.startsWith("---") &&
+        !/^#{1,3}\s+/.test(l)
+    )
+    .slice(0, 2)
+    .join(" ")
+    .replace(/\*\*/g, "")
+    .replace(/^[-•>]\s*/, "");
+
+  // Plain text reply when no product candidates were returned
+  if (candidates.length === 0) {
+    return (
+      <div className="rounded-[24px] bg-white/95 px-4 py-3 text-[#191726] shadow-sm ring-1 ring-white">
+        {renderFormattedText(message.content)}
+        {message.tradeoffs && message.tradeoffs.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {message.tradeoffs.map((t, idx) => (
+              <button
+                key={idx}
+                onClick={() => onSend(t, false)}
+                disabled={isLoading}
+                className="rounded-full bg-[#fff4e6] px-3 py-1 text-[11px] font-semibold text-amber-900 ring-1 ring-amber-200 transition hover:bg-amber-100"
+              >
+                ↳ {t}
+              </button>
+            ))}
+          </div>
+        )}
+        <TraceDrawer
+          trace={message.trace || []}
+          latencyMs={message.latencyMs}
+          groundingVerified={message.groundingVerified}
+        />
+      </div>
+    );
+  }
+
+  const displayed =
+    tab === "cart"
+      ? candidates.filter((c) => (cartQtyByProductId.get(c.product_id) || 0) > 0)
+      : tab === "value"
+        ? [...candidates].sort((a, b) => a.lenskart_price - b.lenskart_price)
+        : candidates;
+
+  const gridItems = (displayed.length > 0 ? displayed : candidates).slice(0, 9);
+  const activeItem =
+    candidates.find((c) => c.product_id === selectedId) || gridItems[0];
+  const activeQty = activeItem
+    ? cartQtyByProductId.get(activeItem.product_id) || 0
+    : 0;
+
+  return (
+    <div className="twilight-grid-card w-full overflow-hidden rounded-[28px] text-white">
+      <div className="p-4 pb-3.5">
+        {/* Segmented Pill Switcher matching reference top bar */}
+        <div className="mx-auto flex max-w-sm items-center rounded-full bg-white/12 p-1 backdrop-blur-sm">
+          {(
+            [
+              { id: "all", label: "All Picks" },
+              { id: "value", label: "Best Price" },
+              { id: "cart", label: "In Cart" },
+            ] as const
+          ).map((t) => {
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`flex-1 rounded-full py-1.5 text-[11px] font-bold transition ${
+                  active
+                    ? "bg-white text-[#2d254c] shadow-sm"
+                    : "text-white/75 hover:text-white"
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Short Punchy Headline */}
+        <p className="mt-3 text-center text-xs font-semibold leading-snug text-white/95">
+          {cleanSummary.length > 170 ? `${cleanSummary.slice(0, 168)}…` : cleanSummary}
+        </p>
+
+        {/* 3-Column Frosted Tile Grid matching reference */}
+        <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          {gridItems.map((item) => {
+            const inCartQty = cartQtyByProductId.get(item.product_id) || 0;
+            const isSelected = activeItem?.product_id === item.product_id;
+            const isLit = inCartQty > 0 || isSelected;
+            return (
+              <button
+                key={item.product_id}
+                type="button"
+                onClick={() => {
+                  setSelectedId(item.product_id);
+                  if (inCartQty === 0) {
+                    onAddToCart(item);
+                  }
+                }}
+                className={`group relative flex flex-col items-center justify-between rounded-[20px] p-2.5 text-center transition duration-150 active:scale-[0.97] ${
+                  isLit ? "twilight-tile-active text-white" : "twilight-tile text-white/90"
+                }`}
+              >
+                {/* Top-right Star / In-Cart Check indicator */}
+                <span
+                  className={`absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-full ${
+                    inCartQty > 0
+                      ? "bg-white text-[#5d42c7]"
+                      : "text-white/70 group-hover:text-white"
+                  }`}
+                  title={inCartQty > 0 ? `In cart (${inCartQty})` : "Click to add to cart"}
+                >
+                  {inCartQty > 0 ? (
+                    <Check className="h-3 w-3 stroke-[3]" />
+                  ) : (
+                    <Star className="h-3.5 w-3.5" />
+                  )}
+                </span>
+
+                {/* Frame Thumbnail */}
+                <div className="mt-2 flex h-12 w-full items-center justify-center rounded-xl bg-white/95 p-1.5 shadow-2xs">
+                  <img
+                    src={item.image_url}
+                    alt={item.product_name}
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+
+                {/* Concise Tile Labels */}
+                <div className="mt-2 w-full">
+                  <p className="truncate text-[11px] font-bold leading-tight">
+                    {item.brand_family}
+                  </p>
+                  <p className="mt-0.5 truncate text-[10px] text-white/80">
+                    {item.frame_shape} · {item.normalized_color}
+                  </p>
+                  <div className="mt-1 flex items-center justify-center gap-1">
+                    <span className="rounded-full bg-black/20 px-2 py-0.5 text-[10px] font-extrabold">
+                      ₹{item.lenskart_price.toLocaleString("en-IN")}
+                    </span>
+                    {inCartQty > 0 && (
+                      <span className="rounded-full bg-white/25 px-1.5 py-0.5 text-[9px] font-bold">
+                        ×{inCartQty}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Subtle 3-dot indicator at bottom of tile */}
+                <div className="mt-1.5 flex items-center justify-center gap-1 opacity-75">
+                  <span className="h-1 w-1 rounded-full bg-white" />
+                  <span className="h-1 w-1 rounded-full bg-white/70" />
+                  <span className="h-1 w-1 rounded-full bg-white/45" />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Trade-off pills if any */}
+        {message.tradeoffs && message.tradeoffs.length > 0 && (
+          <div className="mt-3 flex flex-wrap justify-center gap-1.5">
+            {message.tradeoffs.map((t, idx) => (
+              <button
+                key={idx}
+                onClick={() => onSend(t, false)}
+                disabled={isLoading}
+                className="rounded-full bg-amber-300/20 px-3 py-1 text-[10px] font-semibold text-amber-100 ring-1 ring-amber-200/35 hover:bg-amber-300/30"
+              >
+                ↳ {t}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Collapsible Full Agent Notes & Trace */}
+        <div className="mt-3 flex items-center justify-between text-[10px] text-white/70">
+          <button
+            type="button"
+            onClick={() => setShowFullNotes((s) => !s)}
+            className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 font-semibold hover:bg-white/20 hover:text-white"
+          >
+            <Activity className="h-3 w-3" />
+            {showFullNotes ? "Hide Agent Notes & Trace" : `Agent Notes & Trace (${message.trace?.length || 0})`}
+            {showFullNotes ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+          </button>
+          {message.groundingVerified && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/20 px-2 py-0.5 font-semibold text-emerald-200">
+              <ShieldCheck className="h-3 w-3" />
+              0 Hallucinated SKUs
+              {message.latencyMs !== undefined && ` · ${(message.latencyMs / 1000).toFixed(1)}s`}
+            </span>
+          )}
+        </div>
+
+        {showFullNotes && (
+          <div className="mt-2.5 rounded-2xl bg-white/95 p-3 text-[#191726]">
+            {renderFormattedText(message.content)}
+            <TraceDrawer
+              trace={message.trace || []}
+              latencyMs={message.latencyMs}
+              groundingVerified={message.groundingVerified}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Lavender Dock Bar matching reference bottom player bar */}
+      {activeItem && (
+        <div className="flex items-center justify-between gap-2 bg-gradient-to-r from-[#9d83dc] to-[#876cc9] px-4 py-2.5">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-extrabold text-white">
+              {activeItem.brand_family} · {activeItem.frame_shape} ({activeItem.frame_type})
+            </p>
+            <p className="truncate text-[10px] text-white/85">
+              ₹{activeItem.lenskart_price.toLocaleString("en-IN")} · {activeItem.frame_material} ·{" "}
+              {activeItem.frame_size || "Standard"}
+            </p>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onTryOn(activeItem)}
+              title="2D Virtual Try-On"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/20 text-white transition hover:bg-white/30"
+            >
+              <Eye className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              disabled={addingProductId === activeItem.product_id}
+              onClick={() => onAddToCart(activeItem)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-[11px] font-extrabold text-[#3c287a] shadow-sm transition hover:bg-[#f6f3ff] active:scale-95 disabled:opacity-50"
+            >
+              <ShoppingCart className="h-3.5 w-3.5" />
+              {addingProductId === activeItem.product_id
+                ? "Adding..."
+                : activeQty > 0
+                  ? `In Cart (${activeQty}) +1`
+                  : "Add to Cart"}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ChatPanel({
   messages,
   cart,
@@ -260,6 +546,7 @@ export function ChatPanel({
   faceProfile,
   onSend,
   onAddToCart,
+  onTryOn,
   onOpenFaceScan,
   onOpenVoice,
 }: ChatPanelProps) {
@@ -446,94 +733,28 @@ export function ChatPanel({
               </div>
             )}
 
-            <div className={`max-w-[86%] ${m.role === "user" ? "flex flex-col items-end" : ""}`}>
-              <div className="rounded-[24px] bg-white/95 px-4 py-3 text-[#191726] shadow-sm ring-1 ring-white">
-                {m.role === "user" ? (
+            <div
+              className={`${
+                m.role === "user"
+                  ? "flex max-w-[86%] flex-col items-end"
+                  : "w-full max-w-[92%]"
+              }`}
+            >
+              {m.role === "user" ? (
+                <div className="rounded-[24px] bg-white/95 px-4 py-3 text-[#191726] shadow-sm ring-1 ring-white">
                   <p className="text-[13.5px] font-medium leading-relaxed">{m.content}</p>
-                ) : (
-                  <>
-                    {renderFormattedText(m.content)}
-
-                    {/* Recommended frames quick Add-to-Cart strip inside the reply */}
-                    {m.candidates && m.candidates.length > 0 && (
-                      <div className="mt-3 space-y-2 border-t border-[#efeaff] pt-3">
-                        <p className="text-[11px] font-bold uppercase tracking-wide text-[#6d52df]">
-                          Quick Add to Verified Cart
-                        </p>
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          {m.candidates.slice(0, 4).map((cand) => {
-                            const qtyInCart = cartQtyByProductId.get(cand.product_id) || 0;
-                            const isAdding = addingProductId === cand.product_id;
-                            return (
-                              <div
-                                key={cand.product_id}
-                                className="flex items-center gap-2.5 rounded-2xl bg-[#f8f6ff] p-2 ring-1 ring-[#ece7ff]"
-                              >
-                                <img
-                                  src={cand.image_url}
-                                  alt={cand.product_name}
-                                  className="h-10 w-14 shrink-0 rounded-lg bg-white object-contain p-0.5"
-                                />
-                                <div className="min-w-0 flex-1">
-                                  <p className="truncate text-[11px] font-bold text-[#191726]">
-                                    {cand.brand_name} · {cand.frame_shape}
-                                  </p>
-                                  <p className="truncate text-[10px] text-slate-500">
-                                    {cand.frame_type} · {cand.normalized_color} · ₹
-                                    {cand.lenskart_price.toLocaleString("en-IN")}
-                                  </p>
-                                </div>
-                                <button
-                                  type="button"
-                                  disabled={isAdding}
-                                  onClick={() => onAddToCart(cand)}
-                                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[10px] font-bold transition active:scale-95 ${
-                                    qtyInCart > 0
-                                      ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
-                                      : "violet-pill text-white"
-                                  }`}
-                                >
-                                  {qtyInCart > 0 ? (
-                                    <>
-                                      <Check className="h-3 w-3" />
-                                      In Cart ({qtyInCart}) +1
-                                    </>
-                                  ) : (
-                                    <>
-                                      <ShoppingCart className="h-3 w-3" />
-                                      Add
-                                    </>
-                                  )}
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {m.tradeoffs && m.tradeoffs.length > 0 && (
-                      <div className="mt-3 flex flex-wrap gap-1.5">
-                        {m.tradeoffs.map((t, idx) => (
-                          <button
-                            key={idx}
-                            onClick={() => onSend(t, false)}
-                            disabled={isLoading}
-                            className="rounded-full bg-[#fff4e6] px-3 py-1 text-[11px] font-semibold text-amber-900 ring-1 ring-amber-200 transition hover:bg-amber-100"
-                          >
-                            ↳ {t}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    <TraceDrawer
-                      trace={m.trace || []}
-                      latencyMs={m.latencyMs}
-                      groundingVerified={m.groundingVerified}
-                    />
-                  </>
-                )}
-              </div>
+                </div>
+              ) : (
+                <AssistantVisualCard
+                  message={m}
+                  cartQtyByProductId={cartQtyByProductId}
+                  addingProductId={addingProductId}
+                  onAddToCart={onAddToCart}
+                  onTryOn={onTryOn}
+                  onSend={onSend}
+                  isLoading={isLoading}
+                />
+              )}
 
               {m.role === "user" && m.viaVoice && (
                 <VoiceWaveformPill durationSec={Math.min(18, Math.round(m.content.length / 10))} />
