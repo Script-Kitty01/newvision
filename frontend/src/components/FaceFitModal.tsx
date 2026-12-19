@@ -85,15 +85,21 @@ async function getFaceLandmarker(): Promise<FaceLandmarker> {
   const resolver = await FilesetResolver.forVisionTasks(
     "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm"
   );
-  cachedLandmarker = await FaceLandmarker.createFromOptions(resolver, {
-    baseOptions: {
-      modelAssetPath:
-        "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
-      delegate: "GPU",
-    },
-    runningMode: "IMAGE",
-    numFaces: 1,
-  });
+  const modelAssetPath =
+    "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+  try {
+    cachedLandmarker = await FaceLandmarker.createFromOptions(resolver, {
+      baseOptions: { modelAssetPath, delegate: "GPU" },
+      runningMode: "IMAGE",
+      numFaces: 1,
+    });
+  } catch {
+    cachedLandmarker = await FaceLandmarker.createFromOptions(resolver, {
+      baseOptions: { modelAssetPath, delegate: "CPU" },
+      runningMode: "IMAGE",
+      numFaces: 1,
+    });
+  }
   return cachedLandmarker;
 }
 
